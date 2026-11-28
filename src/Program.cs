@@ -12,6 +12,7 @@ namespace Keytrace
         private const int WM_SHOW = 0x8000 + 100;
         private const int WM_RESET = 0x8000 + 101;
         private const int WM_SWITCHGROUP = 0x8000 + 102;
+        private const int WM_AUTOSTART = 0x8000 + 104;
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern IntPtr FindWindow(string className, string windowName);
@@ -37,6 +38,12 @@ namespace Keytrace
                     int.TryParse(args[i + 1], out viewIndex);
                 if ((args[i] == "--group" || args[i] == "-g") && i + 1 < args.Length)
                     int.TryParse(args[i + 1], out groupId);
+            }
+
+            for (int i = 0; i < args.Length; i++)
+            {
+                if (args[i] == "--admin-autostart-on") { AdminTaskSetup(true); return; }
+                if (args[i] == "--admin-autostart-off") { AdminTaskSetup(false); return; }
             }
 
             bool created;
@@ -89,6 +96,32 @@ namespace Keytrace
                 if (groups != null) groups.Dispose();
                 try { mutex.ReleaseMutex(); } catch { }
                 mutex.Close();
+            }
+        }
+
+        private static void AdminTaskSetup(bool install)
+        {
+            if (!Admin.IsElevated)
+            {
+                MessageBox.Show("设置管理员自启需要管理员权限。", "Keytrace",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            string err;
+            bool ok = install ? AutoStart.InstallAdminTask(out err) : AutoStart.RemoveAdminTask(out err);
+            IntPtr h = FindWindow(null, "Keytrace");
+            if (ok && h != IntPtr.Zero) PostMessage(h, WM_AUTOSTART, IntPtr.Zero, IntPtr.Zero);
+            if (ok)
+            {
+                MessageBox.Show(install
+                    ? "已开启管理员自启。\n登录后会由计划任务直接以管理员权限在后台运行，不弹 UAC。"
+                    : "已关闭管理员自启。", "Keytrace",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            else
+            {
+                MessageBox.Show("设置失败：" + (string.IsNullOrEmpty(err) ? "未知错误" : err), "Keytrace",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
     }

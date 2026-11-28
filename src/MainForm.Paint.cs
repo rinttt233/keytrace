@@ -620,7 +620,7 @@ namespace Keytrace
             float groupsH = DrawGroupsCard(g);
             top += groupsH + Gap;
 
-            float h1 = Ui.F(226);
+            float h1 = Ui.F(288);
             RectangleF c1 = new RectangleF(left, top, w, h1);
             Ui.Card(g, c1, true);
             Ui.DrawText(g, "常规", Ui.F14B, Ui.Text,
@@ -631,11 +631,21 @@ namespace Keytrace
             float ry = c1.Y + Ui.F(66);
             Ui.DrawText(g, "开机自启动", Ui.F13, Ui.Text,
                 new RectangleF(c1.X + pad, ry, Ui.F(240), Ui.F(20)));
-            Ui.DrawText(g, "登录 Windows 后自动在后台记录，不弹出窗口", Ui.F11, Ui.Text2,
+            Ui.DrawText(g, adminTask ? "管理员自启已接管，普通自启未启用"
+                : "登录 Windows 后自动在后台记录，不弹出窗口", Ui.F11, Ui.Text2,
                 new RectangleF(c1.X + pad, ry + Ui.F(19), Ui.F(520), Ui.F(18)));
-            DrawToggle(g, new RectangleF(c1.Right - pad - Ui.F(40), ry + Ui.F(4), Ui.F(40), Ui.F(22)),
-                GetAutostart());
+            DrawToggle(g, new RectangleF(c1.Right - pad - Ui.F(40), ry + Ui.F(4), Ui.F(40), Ui.F(22)), runAuto);
             AddHit(g, new RectangleF(c1.Right - pad - Ui.F(60), ry - Ui.F(6), Ui.F(80), Ui.F(46)), "autostart");
+            Ui.DrawLine(g, c1.X + pad, ry + Ui.F(48), c1.Right - pad, ry + Ui.F(48), Ui.LineSoft, 1);
+
+            ry += Ui.F(62);
+            Ui.DrawText(g, "管理员自启", Ui.F13, Ui.Text,
+                new RectangleF(c1.X + pad, ry, Ui.F(240), Ui.F(20)));
+            Ui.DrawText(g, adminTask ? "已开启：登录时由计划任务以管理员权限运行，不弹 UAC"
+                : "可记录以管理员身份运行的游戏；开启时会请求一次管理员授权", Ui.F11, Ui.Text2,
+                new RectangleF(c1.X + pad, ry + Ui.F(19), c1.Width - pad * 2 - Ui.F(100), Ui.F(18)));
+            DrawButton(g, new RectangleF(c1.Right - pad - Ui.F(76), ry - Ui.F(2), Ui.F(76), Ui.F(30)),
+                adminTask ? "关闭" : "开启", false, "adminauto");
             Ui.DrawLine(g, c1.X + pad, ry + Ui.F(48), c1.Right - pad, ry + Ui.F(48), Ui.LineSoft, 1);
 
             ry += Ui.F(62);
@@ -684,7 +694,7 @@ namespace Keytrace
                 Ui.F11, Ui.Text2,
                 new RectangleF(c3.X + pad, c3.Y + Ui.F(44), c3.Width - pad * 2, Ui.F(40)),
                 StringAlignment.Near, StringAlignment.Near, true);
-            Ui.DrawText(g, "版本 1.1.1 · 原生 WinForms · 已运行 " + UptimeText(), Ui.F10, Ui.Text3,
+            Ui.DrawText(g, "版本 1.2.0 · 原生 WinForms · 已运行 " + UptimeText(), Ui.F10, Ui.Text3,
                 new RectangleF(c3.X + pad, c3.Y + Ui.F(96), c3.Width - pad * 2, Ui.F(18)));
             DrawButton(g, new RectangleF(c3.X + pad, c3.Y + Ui.F(122), Ui.F(118), Ui.F(34)),
                 "退出记录器", false, "quit");

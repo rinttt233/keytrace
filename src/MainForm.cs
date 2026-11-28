@@ -7,7 +7,6 @@ using System.Drawing.Text;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
-using Microsoft.Win32;
 
 namespace Keytrace
 {
@@ -18,6 +17,7 @@ namespace Keytrace
         private const int WM_SHOW = 0x8000 + 100;
         private const int WM_RESET = 0x8000 + 101;
         private const int WM_SWITCHGROUP = 0x8000 + 102;
+        private const int WM_AUTOSTART = 0x8000 + 104;
         private const int PBT_APMSUSPEND = 0x0004;
         private const int PBT_APMRESUMESUSPEND = 0x0007;
         private const int PBT_APMRESUMEAUTOMATIC = 0x0012;
@@ -79,6 +79,8 @@ namespace Keytrace
         private int sortCol = 1;
         private bool sortDesc = true;
         private bool wasMinimized;
+        private bool runAuto;
+        private bool adminTask;
         private bool groupMenu;
         private bool hoverChip;
         private int menuHover = -1;
@@ -196,6 +198,7 @@ namespace Keytrace
                 Refresh();
             };
 
+            RefreshAutostartState();
             RefreshStatus();
             RefreshData();
             IntPtr force = Handle;
@@ -377,6 +380,12 @@ namespace Keytrace
             if (m.Msg == WM_SWITCHGROUP)
             {
                 SwitchGroup(m.WParam.ToInt32());
+                return;
+            }
+            if (m.Msg == WM_AUTOSTART)
+            {
+                RefreshAutostartState();
+                Refresh();
                 return;
             }
             if (m.Msg == WM_QUERYENDSESSION)
@@ -619,6 +628,7 @@ namespace Keytrace
             else if (a == "export") ExportCsv();
             else if (a == "reset") ResetData();
             else if (a == "autostart") ToggleAutostart();
+            else if (a == "adminauto") ToggleAdminAutostart();
             else if (a == "quit") ExitApp();
             else if (a == "gnew") NewGroup();
             else if (a.StartsWith("grename:")) RenameGroup(int.Parse(a.Substring(8)));
@@ -748,40 +758,48 @@ namespace Keytrace
             RefreshStatus();
         }
 
-        private bool GetAutostart()
+        private void RefreshAutostartState()
         {
-            try
-            {
-                using (RegistryKey k = Registry.CurrentUser.OpenSubKey(
-                    @"Software\Microsoft\Windows\CurrentVersion\Run"))
-                {
-                    if (k == null) return false;
-                    object v = k.GetValue("KeytraceNative");
-                    return v != null && v.ToString().Length > 0;
-                }
-            }
-            catch { return false; }
+            runAuto = AutoStart.RunEntryExists();
+            adminTask = AutoStart.AdminTaskExists();
         }
 
         private void ToggleAutostart()
         {
-            try
+            if (adminTask)
             {
-                bool on = !GetAutostart();
-                using (RegistryKey k = Registry.CurrentUser.CreateSubKey(
-                    @"Software\Microsoft\Windows\CurrentVersion\Run"))
-                {
-                    if (on)
-                        k.SetValue("KeytraceNative",
-                            "\"" + Application.ExecutablePath + "\" --background");
-                    else
-                        k.DeleteValue("KeytraceNative", false);
-                }
+                MessageBox.Show(this, "已经开启管理员自启，登录时会由计划任务启动。\n" +
+                    "如需普通自启，请先关闭管理员自启。", "Keytrace");
+                return;
             }
-            catch (Exception ex)
+            bool on = !runAuto;
+            if (!AutoStart.SetRun(on))
             {
-                MessageBox.Show(this, "写入自启动失败：" + ex.Message, "Keytrace");
+                MessageBox.Show(this, "写入自启动失败。", "Keytrace");
+                return;
             }
+            runAuto = on;
+            Refresh();
+        }
+
+        private void ToggleAdminAutostart()
+        {
+            bool install = !adminTask;
+            if (!Admin.IsElevated)
+            {
+                string arg = install ? "--admin-autostart-on" : "--admin-autostart-off";
+                if (!Admin.Relaunch(arg))
+                    MessageBox.Show(this, "未获得管理员授权，自启设置没有改动。", "Keytrace");
+                return;
+            }
+            string err;
+            bool ok = install ? AutoStart.InstallAdminTask(out err) : AutoStart.RemoveAdminTask(out err);
+            if (!ok)
+            {
+                MessageBox.Show(this, "设置失败：" + (string.IsNullOrEmpty(err) ? "未知错误" : err), "Keytrace");
+                return;
+            }
+            RefreshAutostartState();
             Refresh();
         }
 
