@@ -197,7 +197,7 @@ namespace Keytrace
                     Ui.DrawText(g, chip, Ui.F11, Ui.Accent2, cr, StringAlignment.Center);
                 }
                 DrawLineChart(g, new RectangleF(cc.X + Ui.F(20), cc.Y + Ui.F(56),
-                    cc.Width - Ui.F(40), cc.Height - Ui.F(74)), sinceOf(), untilOf());
+                    cc.Width - Ui.F(40), cc.Height - Ui.F(74)), sinceOf(), untilOf(), 1, GrainUnit.Hour);
             }
             y += chartH + gap;
 
@@ -214,8 +214,7 @@ namespace Keytrace
                 StringAlignment.Far);
             AddHit(g, new RectangleF(lc.Right - Ui.F(100), lc.Y + Ui.F(8), Ui.F(90), Ui.F(30)), "nav:1");
             float kh = DrawKeyboard(g, new RectangleF(lc.X + Ui.F(20), lc.Y + Ui.F(58),
-                lc.Width - Ui.F(40), Ui.F(200)), true, false, false);
-            DrawLegend(g, new RectangleF(lc.X + Ui.F(20), lc.Y + Ui.F(66) + kh, lc.Width - Ui.F(40), Ui.F(16)),
+                lc.Width - Ui.F(40), Ui.F(200)), true, false, false);            DrawLegend(g, new RectangleF(lc.X + Ui.F(20), lc.Y + Ui.F(66) + kh, lc.Width - Ui.F(40), Ui.F(16)),
                 metric == Metric.Count ? MaxKey(Metric.Count) : MaxKey(Metric.Hold));
 
             float rx = left + leftW + gap;
@@ -558,13 +557,30 @@ namespace Keytrace
             float left = ContentX, top = ContentY, w = ContentW;
             RectangleF card = new RectangleF(left, top, w, Ui.F(370));
             Ui.Card(g, card, true);
-            Ui.DrawText(g, "按小时趋势", Ui.F14B, Ui.Text,
-                new RectangleF(card.X + Ui.F(20), card.Y + Ui.F(14), Ui.F(240), Ui.F(20)));
-            Ui.DrawText(g, "按小时 · " + RangeSub(), Ui.F11, Ui.Text2,
-                new RectangleF(card.X + Ui.F(20), card.Y + Ui.F(34), card.Width - Ui.F(200), Ui.F(18)));
+            Ui.DrawText(g, "按" + GrainDesc() + "趋势", Ui.F14B, Ui.Text,
+                new RectangleF(card.X + Ui.F(20), card.Y + Ui.F(14), Ui.F(260), Ui.F(20)));
+
+            float bwid = Ui.F(176);
+            RectangleF gr = new RectangleF(card.Right - Ui.F(20) - bwid, card.Y + Ui.F(14), bwid, Ui.F(30));
+            Ui.FillRound(g, gr, Ui.F(8), Color.White);
+            Ui.StrokeRound(g, gr, Ui.F(8), Ui.Line, 1);
+            Ui.DrawText(g, "粒度：每 " + grainValue + " " + GrainUnitName(grainUnit), Ui.F11, Ui.Text,
+                new RectangleF(gr.X + Ui.F(12), gr.Y, gr.Width - Ui.F(34), gr.Height));
+            using (Pen p = new Pen(Ui.Text3, Ui.F(1.4f)))
+            {
+                p.StartCap = LineCap.Round;
+                p.EndCap = LineCap.Round;
+                float cx = gr.Right - Ui.F(14), cy = gr.Y + gr.Height / 2;
+                g.DrawLine(p, cx - Ui.F(3), cy - Ui.F(2), cx, cy + Ui.F(1));
+                g.DrawLine(p, cx, cy + Ui.F(1), cx + Ui.F(3), cy - Ui.F(2));
+            }
+            AddHit(gr, "grain");
+
+            Ui.DrawText(g, RangeSub(), Ui.F11, Ui.Text2,
+                new RectangleF(card.X + Ui.F(20), card.Y + Ui.F(34), card.Width - Ui.F(40) - bwid - Ui.F(16), Ui.F(18)));
             if (snap != null && snap.Hourly.Count > 0)
                 DrawLineChart(g, new RectangleF(card.X + Ui.F(20), card.Y + Ui.F(56),
-                    card.Width - Ui.F(40), card.Height - Ui.F(76)), sinceOf(), untilOf());
+                    card.Width - Ui.F(40), card.Height - Ui.F(76)), sinceOf(), untilOf(), grainValue, grainUnit);
 
             float y = top + Ui.F(370) + Gap;
             float half = (w - Gap) / 2;
@@ -694,7 +710,7 @@ namespace Keytrace
                 Ui.F11, Ui.Text2,
                 new RectangleF(c3.X + pad, c3.Y + Ui.F(44), c3.Width - pad * 2, Ui.F(40)),
                 StringAlignment.Near, StringAlignment.Near, true);
-            Ui.DrawText(g, "版本 1.2.0 · 原生 WinForms · 已运行 " + UptimeText(), Ui.F10, Ui.Text3,
+            Ui.DrawText(g, "版本 1.3.0 · 原生 WinForms · 已运行 " + UptimeText(), Ui.F10, Ui.Text3,
                 new RectangleF(c3.X + pad, c3.Y + Ui.F(96), c3.Width - pad * 2, Ui.F(18)));
             DrawButton(g, new RectangleF(c3.X + pad, c3.Y + Ui.F(122), Ui.F(118), Ui.F(34)),
                 "退出记录器", false, "quit");
@@ -835,21 +851,95 @@ namespace Keytrace
             return metric == Metric.Count ? Ui.FmtCompact(v) : Ui.FmtDurShort(v);
         }
 
-        private void DrawLineChart(Graphics g, RectangleF r, long since, long until)
+        private static string GrainUnitName(GrainUnit u)
+        {
+            if (u == GrainUnit.Day) return "天";
+            if (u == GrainUnit.Week) return "周";
+            if (u == GrainUnit.Month) return "个月";
+            return "小时";
+        }
+
+        private string GrainDesc()
+        {
+            return grainValue + GrainUnitName(grainUnit);
+        }
+
+        private static DateTime GrainAnchor(DateTime t, GrainUnit u)
+        {
+            if (u == GrainUnit.Week)
+                return t.Date.AddDays(-(((int)t.DayOfWeek + 6) % 7));
+            if (u == GrainUnit.Month) return new DateTime(t.Year, t.Month, 1);
+            return t.Date;
+        }
+
+        private static DateTime GrainStart(DateTime t, int n, GrainUnit u, DateTime anchor)
+        {
+            if (n < 1) n = 1;
+            if (u == GrainUnit.Hour)
+            {
+                double h = (t - anchor).TotalHours;
+                return anchor.AddHours(Math.Floor(h / n) * n);
+            }
+            if (u == GrainUnit.Day)
+            {
+                double d = (t.Date - anchor.Date).TotalDays;
+                return anchor.Date.AddDays(Math.Floor(d / n) * n);
+            }
+            if (u == GrainUnit.Week)
+            {
+                double w = (t.Date - anchor.Date).TotalDays / 7.0;
+                return anchor.Date.AddDays(Math.Floor(w / n) * n * 7);
+            }
+            int m = (t.Year - anchor.Year) * 12 + t.Month - anchor.Month;
+            return anchor.AddMonths((int)(Math.Floor(m / (double)n) * n));
+        }
+
+        private static DateTime GrainAdd(DateTime t, int n, GrainUnit u)
+        {
+            if (n < 1) n = 1;
+            if (u == GrainUnit.Hour) return t.AddHours(n);
+            if (u == GrainUnit.Day) return t.AddDays(n);
+            if (u == GrainUnit.Week) return t.AddDays(n * 7);
+            return t.AddMonths(n);
+        }
+
+        private void DrawLineChart(Graphics g, RectangleF r, long since, long until, int n, GrainUnit unit)
         {
             if (snap == null || snap.Hourly.Count == 0 || r.Width <= 10) return;
-            List<HourPoint> pts = snap.Hourly;
-            int step = Math.Max(1, (int)Math.Ceiling(pts.Count / 2000.0));
-            List<double> xs = new List<double>();
+
+            DateTime sinceLocal = DateTimeOffset.FromUnixTimeSeconds(since).ToLocalTime().DateTime;
+            DateTime anchor = GrainAnchor(sinceLocal, unit);
+            DateTime first = GrainStart(sinceLocal, n, unit, anchor);
+            DateTime last = DateTimeOffset.FromUnixTimeSeconds(Math.Max(since, until - 1)).ToLocalTime().DateTime;
+            SortedDictionary<long, double> buckets = new SortedDictionary<long, double>();
+            for (DateTime t = first; t <= last; t = GrainAdd(t, n, unit))
+            {
+                long u = ToEpoch(t);
+                if (!buckets.ContainsKey(u)) buckets[u] = 0;
+            }
+            foreach (HourPoint p in snap.Hourly)
+            {
+                DateTime local = DateTimeOffset.FromUnixTimeSeconds(p.Hour).ToLocalTime().DateTime;
+                long u = ToEpoch(GrainStart(local, n, unit, anchor));
+                double v = metric == Metric.Count ? p.Count : p.HoldMs;
+                if (buckets.ContainsKey(u)) buckets[u] += v;
+                else buckets[u] = v;
+            }
+            if (buckets.Count == 0) return;
+
+            List<long> keys = new List<long>(buckets.Keys);
+            List<double> vals = new List<double>(buckets.Values);
+            int step = Math.Max(1, (int)Math.Ceiling(keys.Count / 2000.0));
+            List<long> xs = new List<long>();
             List<double> ys = new List<double>();
-            for (int i = 0; i < pts.Count; i += step)
+            for (int i = 0; i < keys.Count; i += step)
             {
                 double sum = 0;
-                for (int k = 0; k < step && i + k < pts.Count; k++)
-                    sum += metric == Metric.Count ? pts[i + k].Count : pts[i + k].HoldMs;
-                xs.Add(pts[i].Hour);
+                for (int k = 0; k < step && i + k < keys.Count; k++) sum += vals[i + k];
+                xs.Add(keys[i]);
                 ys.Add(sum);
             }
+
             double ymax = NiceMax(1);
             for (int i = 0; i < ys.Count; i++) if (ys[i] > ymax) ymax = NiceMax(ys[i]);
             if (ymax < 4) ymax = 4;
@@ -869,43 +959,72 @@ namespace Keytrace
             }
 
             double span = Math.Max(1, until - since);
-            int ticks = 6;
-            for (int i = 0; i < ticks; i++)
+            float chartLeft = r.X + padL;
+            float chartRight = r.X + r.Width - padR;
+            if (unit == GrainUnit.Hour)
             {
-                long t = since + (long)(span * i / (ticks - 1));
-                float x = r.X + padL + iw * i / (ticks - 1);
-                string lb;
-                if (span <= 36 * 3600) lb = Ui.FmtTime(t).Substring(0, 2) + ":00";
-                else
+                int ticks = 6;
+                bool dayScale = (long)n * 3600 >= 86400 || span > 36 * 3600;
+                for (int i = 0; i < ticks; i++)
                 {
+                    long t = since + (long)(span * i / (ticks - 1));
+                    float x = chartLeft + iw * i / (ticks - 1);
                     DateTime dt = DateTimeOffset.FromUnixTimeSeconds(t).ToLocalTime().DateTime;
-                    lb = span <= 8 * 86400 ? dt.ToString("M/d") : dt.ToString("yy/M/d");
+                    string lb = dayScale
+                        ? (span <= 8 * 86400 ? dt.ToString("M/d") : dt.ToString("yy/M/d"))
+                        : dt.ToString("HH:00");
+                    Ui.DrawText(g, lb, Ui.FontPx(10.5f, false), Ui.Text3,
+                        new RectangleF(x - Ui.F(30), r.Bottom - Ui.F(22), Ui.F(60), Ui.F(16)),
+                        StringAlignment.Center);
                 }
-                Ui.DrawText(g, lb, Ui.FontPx(10.5f, false), Ui.Text3,
-                    new RectangleF(x - Ui.F(30), r.Bottom - Ui.F(22), Ui.F(60), Ui.F(16)),
-                    StringAlignment.Center);
+            }
+            else
+            {
+                int count = xs.Count;
+                int labelStep = Math.Max(1, (int)Math.Ceiling(count / 6.0));
+                for (int i = 0; i < count; i += labelStep)
+                {
+                    float x = chartLeft + (float)((xs[i] - since) / span) * iw;
+                    if (x < chartLeft) x = chartLeft;
+                    if (x > chartRight) x = chartRight;
+                    DateTime dt = DateTimeOffset.FromUnixTimeSeconds(xs[i]).ToLocalTime().DateTime;
+                    string lb;
+                    if (unit == GrainUnit.Month)
+                        lb = span <= 400 * 86400 ? dt.ToString("M月") : dt.ToString("yy/M");
+                    else
+                        lb = span <= 400 * 86400 ? dt.ToString("M/d") : dt.ToString("yy/M/d");
+                    float lx = Math.Max(r.X, Math.Min(x - Ui.F(30), r.Right - Ui.F(60)));
+                    Ui.DrawText(g, lb, Ui.FontPx(10.5f, false), Ui.Text3,
+                        new RectangleF(lx, r.Bottom - Ui.F(22), Ui.F(60), Ui.F(16)),
+                        StringAlignment.Center);
+                }
             }
 
             float baseY = r.Y + padT + ih;
+            float left = r.X + padL, right = r.X + r.Width - padR;
             PointF[] line = new PointF[xs.Count];
             for (int i = 0; i < xs.Count; i++)
             {
-                float x = r.X + padL + (float)((xs[i] - since) / span) * iw;
+                float x = left + (float)((xs[i] - since) / span) * iw;
+                if (x < left) x = left;
+                if (x > right) x = right;
                 float y = baseY - (float)(ys[i] / ymax) * ih;
                 line[i] = new PointF(x, y);
             }
-            if (line.Length >= 2)
+            if (line.Length == 1)
             {
-                using (GraphicsPath path = new GraphicsPath())
+                using (SolidBrush b = new SolidBrush(Ui.Accent))
+                    g.FillEllipse(b, line[0].X - Ui.F(3), line[0].Y - Ui.F(3), Ui.F(6), Ui.F(6));
+            }
+            else if (line.Length >= 2)
+            {
+                using (GraphicsPath path = SmoothPath(line, r.Y + padT, baseY))
                 {
-                    path.AddLines(line);
-                    PointF[] fill = new PointF[line.Length + 2];
-                    Array.Copy(line, fill, line.Length);
-                    fill[line.Length] = new PointF(line[line.Length - 1].X, baseY);
-                    fill[line.Length + 1] = new PointF(line[0].X, baseY);
-                    using (GraphicsPath fp = new GraphicsPath())
+                    using (GraphicsPath fp = (GraphicsPath)path.Clone())
                     {
-                        fp.AddPolygon(fill);
+                        fp.AddLine(new PointF(line[line.Length - 1].X, baseY),
+                            new PointF(line[0].X, baseY));
+                        fp.CloseFigure();
                         using (LinearGradientBrush b = new LinearGradientBrush(
                             new RectangleF(r.X, r.Y, r.Width, r.Height),
                             Color.FromArgb(42, 47, 111, 235), Color.FromArgb(2, 47, 111, 235), 90f))
@@ -918,6 +1037,27 @@ namespace Keytrace
                     }
                 }
             }
+        }
+
+        private static GraphicsPath SmoothPath(PointF[] p, float top, float bottom)
+        {
+            GraphicsPath path = new GraphicsPath();
+            path.StartFigure();
+            for (int i = 0; i < p.Length - 1; i++)
+            {
+                PointF p0 = i > 0 ? p[i - 1] : p[i];
+                PointF p1 = p[i];
+                PointF p2 = p[i + 1];
+                PointF p3 = i + 2 < p.Length ? p[i + 2] : p[i + 1];
+                float c1x = p1.X + (p2.X - p0.X) / 6f;
+                float c1y = p1.Y + (p2.Y - p0.Y) / 6f;
+                float c2x = p2.X - (p3.X - p1.X) / 6f;
+                float c2y = p2.Y - (p3.Y - p1.Y) / 6f;
+                c1y = Math.Max(top, Math.Min(bottom, c1y));
+                c2y = Math.Max(top, Math.Min(bottom, c2y));
+                path.AddBezier(p1, new PointF(c1x, c1y), new PointF(c2x, c2y), p2);
+            }
+            return path;
         }
 
         private void DrawBars(Graphics g, RectangleF r, double[] vals, string[] labels)

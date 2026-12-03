@@ -88,6 +88,8 @@ namespace Keytrace
         private bool heatMix;
         private HeatMetric mixBlue = HeatMetric.Count;
         private HeatMetric mixRed = HeatMetric.Hold;
+        private int grainValue = 1;
+        private GrainUnit grainUnit = GrainUnit.Hour;
         private int mixMenu;
         private RectangleF mixBlueRect;
         private RectangleF mixRedRect;
@@ -501,7 +503,8 @@ namespace Keytrace
                 return label + " · " + Ui.FmtDateTime(snap.Since) + " → " + Ui.FmtDateTime(snap.Until - 1);
             if (range == RangeMode.All && snap.TotalCount == 0)
                 return label + " · 暂无数据";
-            return label + " · " + Ui.FmtDate(start) + " → " + Ui.FmtDate(snap.Until - 1) + " · 按小时统计";
+            return label + " · " + Ui.FmtDate(start) + " → " + Ui.FmtDate(snap.Until - 1)
+                + " · 按" + (view == View.Trends ? GrainDesc() : "小时") + "统计";
         }
 
         // ---------------------------------------------------------- 交互
@@ -614,6 +617,18 @@ namespace Keytrace
                 if (mi == 2) heatMix = true;
                 else { heatMix = false; metric = (Metric)mi; }
                 Refresh();
+            }
+            else if (a == "grain")
+            {
+                using (GrainDialog dlg = new GrainDialog(grainValue, grainUnit))
+                {
+                    if (dlg.ShowDialog(this) == DialogResult.OK)
+                    {
+                        grainValue = dlg.GrainValue;
+                        grainUnit = dlg.Unit;
+                        Refresh();
+                    }
+                }
             }
             else if (a == "mixb") { mixMenu = mixMenu == 1 ? 0 : 1; menuHover = -1; Refresh(); }
             else if (a == "mixr") { mixMenu = mixMenu == 2 ? 0 : 2; menuHover = -1; Refresh(); }
