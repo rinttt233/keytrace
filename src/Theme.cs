@@ -234,5 +234,19 @@ namespace Keytrace
             if (vk >= 0 && vk < KeyNames.Length && KeyNames[vk] != null) return KeyNames[vk];
             return "VK_" + vk.ToString("X2");
         }
+
+        public static bool IsKnownKey(int vk)
+        {
+            return vk > 0 && vk < KeyNames.Length && KeyNames[vk] != null;
+        }
+
+        public static List<int> KnownKeyIds()
+        {
+            List<int> list = new List<int>();
+            for (int vk = 1; vk < KeyNames.Length; vk++)
+                if (KeyNames[vk] != null) list.Add(vk);
+            list.Sort(delegate (int a, int b) { return string.Compare(KeyName(a), KeyName(b), StringComparison.Ordinal); });
+            return list;
+        }
     }
 }

@@ -18,6 +18,7 @@ namespace Keytrace
         private const int WM_REHOOK = WM_APP + 10;
         private const int WM_FLUSH = WM_APP + 11;
         private const int THREAD_PRIORITY_TIME_CRITICAL = 15;
+        private static readonly IntPtr InjectTag = (IntPtr)0x4B545200;
 
         [StructLayout(LayoutKind.Sequential)]
         private struct KBDLLHOOKSTRUCT
@@ -28,6 +29,55 @@ namespace Keytrace
             public uint time;
             public IntPtr dwExtraInfo;
         }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MOUSEINPUT
+        {
+            public int dx;
+            public int dy;
+            public uint mouseData;
+            public uint dwFlags;
+            public uint time;
+            public IntPtr dwExtraInfo;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct KEYBDINPUT
+        {
+            public ushort wVk;
+            public ushort wScan;
+            public uint dwFlags;
+            public uint time;
+            public IntPtr dwExtraInfo;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct HARDWAREINPUT
+        {
+            public uint uMsg;
+            public ushort wParamL;
+            public ushort wParamH;
+        }
+
+        [StructLayout(LayoutKind.Explicit)]
+        private struct INPUTUNION
+        {
+            [FieldOffset(0)] public MOUSEINPUT mi;
+            [FieldOffset(0)] public KEYBDINPUT ki;
+            [FieldOffset(0)] public HARDWAREINPUT hi;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct INPUT
+        {
+            public uint type;
+            public INPUTUNION U;
+        }
+
+        [DllImport("user32.dll")]
+        private static extern uint SendInput(uint nInputs, ref INPUT pInputs, int cbSize);
+        [DllImport("user32.dll")]
+        private static extern uint MapVirtualKey(uint uCode, uint uMapType);
 
         private delegate IntPtr HookProc(int nCode, IntPtr wParam, IntPtr lParam);
 
@@ -78,6 +128,9 @@ namespace Keytrace
         private readonly object gate = new object();
         private readonly Dictionary<int, Press> pressed = new Dictionary<int, Press>();
         private readonly Dictionary<Key, Stat> pending = new Dictionary<Key, Stat>();
+        private volatile Dictionary<int, int> keyMap = new Dictionary<int, int>();
+        private readonly Dictionary<int, int> heldTargets = new Dictionary<int, int>();
+        private readonly object mapGate = new object();
         private readonly ManualResetEvent flushEvent = new ManualResetEvent(false);
         private readonly ManualResetEvent ready = new ManualResetEvent(false);
         private readonly HookProc proc;
@@ -174,33 +227,115 @@ namespace Keytrace
             {
                 KBDLLHOOKSTRUCT kb = (KBDLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(KBDLLHOOKSTRUCT));
                 int vk = (int)kb.vkCode;
-                double now = (double)Stopwatch.GetTimestamp() / Stopwatch.Frequency;
                 int msg = (int)wParam;
+                bool down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
+                bool up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
+                bool injected = (kb.flags & 0x10) != 0;
+                bool ownsInject = injected && kb.dwExtraInfo == InjectTag;
 
-                if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN)
+                bool handled = false;
+                if (!ownsInject && (down || up)) handled = HandleMapping(vk, down);
+
+                if (!ownsInject)
                 {
-                    Press p;
-                    if (pressed.TryGetValue(vk, out p))
+                    double now = (double)Stopwatch.GetTimestamp() / Stopwatch.Frequency;
+                    if (down)
                     {
-                        if (now - p.Last > 2.0) pressed[vk] = NewPress(now);
-                        else p.Last = now;
+                        Press p;
+                        if (pressed.TryGetValue(vk, out p))
+                        {
+                            if (now - p.Last > 2.0) pressed[vk] = NewPress(now);
+                            else p.Last = now;
+                        }
+                        else pressed[vk] = NewPress(now);
                     }
-                    else pressed[vk] = NewPress(now);
-                }
-                else if (msg == WM_KEYUP || msg == WM_SYSKEYUP)
-                {
-                    Press p;
-                    if (pressed.TryGetValue(vk, out p))
+                    else if (up)
                     {
-                        pressed.Remove(vk);
-                        double hold = (now - p.Down) * 1000.0;
-                        if (hold < 0) hold = 0;
-                        if (hold > 60000) hold = 60000;
-                        AddPress(p.Wall, vk, hold);
+                        Press p;
+                        if (pressed.TryGetValue(vk, out p))
+                        {
+                            pressed.Remove(vk);
+                            double hold = (now - p.Down) * 1000.0;
+                            if (hold < 0) hold = 0;
+                            if (hold > 60000) hold = 60000;
+                            AddPress(p.Wall, vk, hold);
+                        }
                     }
                 }
+
+                if (handled) return (IntPtr)1;
             }
             return CallNextHookEx(hook, nCode, wParam, lParam);
+        }
+
+        private bool HandleMapping(int vk, bool down)
+        {
+            lock (mapGate)
+            {
+                Dictionary<int, int> map = keyMap;
+                if (down)
+                {
+                    int target;
+                    if (map.TryGetValue(vk, out target) && target != vk)
+                    {
+                        heldTargets[vk] = target;
+                        SendKey(target, false);
+                        return true;
+                    }
+                    return false;
+                }
+                int held;
+                if (heldTargets.TryGetValue(vk, out held))
+                {
+                    heldTargets.Remove(vk);
+                    SendKey(held, true);
+                    return true;
+                }
+                int t;
+                if (map.TryGetValue(vk, out t) && t != vk)
+                    return true;
+                return false;
+            }
+        }
+
+        /// <summary>切换当前生效的映射；换映射时释放已经按住的映射目标，避免卡键。</summary>
+        public void SetMapping(Dictionary<int, int> map)
+        {
+            lock (mapGate)
+            {
+                foreach (KeyValuePair<int, int> kv in heldTargets) SendKey(kv.Value, true);
+                heldTargets.Clear();
+                keyMap = map == null ? new Dictionary<int, int>() : new Dictionary<int, int>(map);
+            }
+        }
+
+        private static bool IsExtendedKey(int vk)
+        {
+            if (vk >= 0x21 && vk <= 0x28) return true;
+            if (vk == 0x2D || vk == 0x2E || vk == 0x24 || vk == 0x23 || vk == 0x22) return true;
+            if (vk == 0x5B || vk == 0x5C || vk == 0x5D) return true;
+            if (vk == 0x90 || vk == 0xA3 || vk == 0xA5 || vk == 0x6F) return true;
+            return false;
+        }
+
+        private static void SendKey(int vk, bool up)
+        {
+            if (vk <= 0) return;
+            try
+            {
+                uint scan = MapVirtualKey((uint)vk, 0);
+                uint flags = up ? 2u : 0u;
+                if (IsExtendedKey(vk)) flags |= 1u;
+                INPUT input = new INPUT();
+                input.type = 1;
+                input.U.ki.wVk = (ushort)vk;
+                input.U.ki.wScan = (ushort)scan;
+                input.U.ki.dwFlags = flags;
+                input.U.ki.time = 0;
+                input.U.ki.dwExtraInfo = InjectTag;
+                SendInput(1, ref input, Marshal.SizeOf(typeof(INPUT)));
+            }
+            catch { }
         }
 
         private Press NewPress(double now)
@@ -302,6 +437,7 @@ namespace Keytrace
             if (hookTid != 0) PostThreadMessage(hookTid, WM_QUIT, IntPtr.Zero, IntPtr.Zero);
             try { if (hookThread != null) hookThread.Join(2000); } catch { }
             try { if (flushThread != null) flushThread.Join(3000); } catch { }
+            SetMapping(null);
             FlushPending();
             Ok = false;
         }

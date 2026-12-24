@@ -27,7 +27,7 @@ namespace Keytrace
         private const int PadX = 30;
         private const int PadY = 26;
 
-        private enum View { Overview, Heatmap, Trends, Settings }
+        private enum View { Overview, Heatmap, Trends, Mappings, Settings }
         private enum RangeMode { Today, H24, D7, D30, All, Custom }
         private enum Metric { Count, Hold }
         private enum HeatMetric { Count, Hold, Avg }
@@ -51,6 +51,7 @@ namespace Keytrace
         }
 
         private readonly GroupManager groups;
+        private readonly MappingManager mappings;
         private readonly Recorder recorder;
         private readonly bool background;
         private readonly DateTime started = DateTime.Now;
@@ -102,9 +103,10 @@ namespace Keytrace
             Color.FromArgb(29,78,216)
         };
 
-        public MainForm(GroupManager groups, Recorder recorder, bool background)
+        public MainForm(GroupManager groups, MappingManager mappings, Recorder recorder, bool background)
         {
             this.groups = groups;
+            this.mappings = mappings;
             this.recorder = recorder;
             this.background = background;
             iconPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "icon.ico");
@@ -161,7 +163,7 @@ namespace Keytrace
                     Refresh();
                     e.Handled = true;
                 }
-                if (e.Control && e.KeyCode >= Keys.D1 && e.KeyCode <= Keys.D4)
+                if (e.Control && e.KeyCode >= Keys.D1 && e.KeyCode <= Keys.D5)
                 {
                     SetView(e.KeyCode - Keys.D1);
                     e.Handled = true;
@@ -201,6 +203,7 @@ namespace Keytrace
             };
 
             RefreshAutostartState();
+            ApplyMapping();
             RefreshStatus();
             RefreshData();
             IntPtr force = Handle;
@@ -219,7 +222,7 @@ namespace Keytrace
 
         public void SetView(int index)
         {
-            if (index < 0 || index > 3) return;
+            if (index < 0 || index > 4) return;
             view = (View)index;
             groupMenu = false;
             mixMenu = 0;
@@ -259,6 +262,7 @@ namespace Keytrace
                 if (next == null) return;
                 recorder.SwitchStore(next);
                 groups.Activate(id, next);
+                ApplyMapping();
             }
             catch (Exception ex)
             {
@@ -273,6 +277,98 @@ namespace Keytrace
             RefreshData();
             RefreshStatus();
             RaiseGroupsChanged();
+        }
+
+        private void ApplyMapping()
+        {
+            recorder.SetMapping(mappings.RulesForGroup(groups.ActiveId));
+        }
+
+        private void NewMappingSet()
+        {
+            using (GroupNameDialog dlg = new GroupNameDialog("新建映射配置", "映射 " + (mappings.Count + 1)))
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                MappingSet s;
+                try { s = mappings.Create(dlg.Value); }
+                catch (Exception ex) { MessageBox.Show(this, ex.Message, "Keytrace"); return; }
+                mappings.SetActiveSetId(groups.ActiveId, s.Id);
+                ApplyMapping();
+                Refresh();
+            }
+        }
+
+        private void RenameMappingSet(int id)
+        {
+            MappingSet s = mappings.Find(id);
+            if (s == null) return;
+            using (GroupNameDialog dlg = new GroupNameDialog("重命名映射配置", s.Name))
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                try { mappings.Rename(id, dlg.Value); }
+                catch (Exception ex) { MessageBox.Show(this, ex.Message, "Keytrace"); return; }
+                Refresh();
+            }
+        }
+
+        private void DeleteMappingSet(int id)
+        {
+            MappingSet s = mappings.Find(id);
+            if (s == null) return;
+            if (mappings.Count <= 1)
+            {
+                MessageBox.Show(this, "至少需要保留一套映射配置。", "Keytrace");
+                return;
+            }
+            if (MessageBox.Show(this, "删除映射配置「" + s.Name + "」？\n\n" +
+                "所有分组都无法再使用这套配置，此操作不可恢复。", "Keytrace",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+            string err;
+            if (!mappings.Delete(id, out err)) { MessageBox.Show(this, err, "Keytrace"); return; }
+            ApplyMapping();
+            Refresh();
+        }
+
+        private void SetGroupMapping(int id)
+        {
+            mappings.SetActiveSetId(groups.ActiveId, id);
+            ApplyMapping();
+            Refresh();
+        }
+
+        private void DisableMapping()
+        {
+            mappings.SetActiveSetId(groups.ActiveId, 0);
+            ApplyMapping();
+            Refresh();
+        }
+
+        private void AddMappingRule()
+        {
+            int setId = mappings.ActiveSetId(groups.ActiveId);
+            MappingSet s = setId > 0 ? mappings.Find(setId) : null;
+            if (s == null)
+            {
+                MessageBox.Show(this, "先在上方点击一套映射，为当前分组启用。", "Keytrace");
+                return;
+            }
+            using (MappingRuleDialog dlg = new MappingRuleDialog(0x41, 0x42))
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                try { mappings.AddOrUpdateRule(setId, dlg.SourceVk, dlg.TargetVk); }
+                catch (Exception ex) { MessageBox.Show(this, ex.Message, "Keytrace"); return; }
+                ApplyMapping();
+                Refresh();
+            }
+        }
+
+        private void RemoveMappingRule(int src)
+        {
+            int setId = mappings.ActiveSetId(groups.ActiveId);
+            if (setId <= 0) return;
+            mappings.RemoveRule(setId, src);
+            ApplyMapping();
+            Refresh();
         }
 
         private void NewGroup()
@@ -649,6 +745,13 @@ namespace Keytrace
             else if (a.StartsWith("grename:")) RenameGroup(int.Parse(a.Substring(8)));
             else if (a.StartsWith("gdelete:")) DeleteGroup(int.Parse(a.Substring(8)));
             else if (a.StartsWith("gswitch:")) SwitchGroup(int.Parse(a.Substring(8)));
+            else if (a == "mapnew") NewMappingSet();
+            else if (a == "mapoff") DisableMapping();
+            else if (a == "mapadd") AddMappingRule();
+            else if (a.StartsWith("mapuse:")) SetGroupMapping(int.Parse(a.Substring(7)));
+            else if (a.StartsWith("maprename:")) RenameMappingSet(int.Parse(a.Substring(10)));
+            else if (a.StartsWith("mapdel:")) DeleteMappingSet(int.Parse(a.Substring(7)));
+            else if (a.StartsWith("maprm:")) RemoveMappingRule(int.Parse(a.Substring(6)));
         }
 
         private void OnMouseWheel(object sender, MouseEventArgs e)
@@ -855,6 +958,7 @@ namespace Keytrace
                 case View.Overview: DrawOverview(g); break;
                 case View.Heatmap: DrawHeatmap(g); break;
                 case View.Trends: DrawTrends(g); break;
+                case View.Mappings: DrawMappings(g); break;
                 default: DrawSettings(g); break;
             }
             g.ResetTransform();
@@ -927,9 +1031,9 @@ namespace Keytrace
                 }
             }
 
-            string[] nav = { "概览", "热力图", "趋势", "设置" };
+            string[] nav = { "概览", "热力图", "趋势", "映射", "设置" };
             float ny = Ui.F(122);
-            for (int i = 0; i < 4; i++)
+            for (int i = 0; i < 5; i++)
             {
                 RectangleF r = new RectangleF(Ui.F(14), ny + i * Ui.F(42), w - Ui.F(28), Ui.F(36));
                 if ((int)view == i)
@@ -991,6 +1095,23 @@ namespace Keytrace
                         new PointF(r.Right - Ui.F(3), r.Y + Ui.F(5))
                     });
                 }
+                else if (i == 3)
+                {
+                    g.DrawLine(p, r.X + Ui.F(2), r.Y + Ui.F(5), r.Right - Ui.F(4), r.Y + Ui.F(5));
+                    g.DrawLines(p, new PointF[]
+                    {
+                        new PointF(r.Right - Ui.F(7), r.Y + Ui.F(2)),
+                        new PointF(r.Right - Ui.F(3), r.Y + Ui.F(5)),
+                        new PointF(r.Right - Ui.F(7), r.Y + Ui.F(8))
+                    });
+                    g.DrawLine(p, r.Right - Ui.F(2), r.Bottom - Ui.F(5), r.X + Ui.F(4), r.Bottom - Ui.F(5));
+                    g.DrawLines(p, new PointF[]
+                    {
+                        new PointF(r.X + Ui.F(7), r.Bottom - Ui.F(8)),
+                        new PointF(r.X + Ui.F(3), r.Bottom - Ui.F(5)),
+                        new PointF(r.X + Ui.F(7), r.Bottom - Ui.F(2))
+                    });
+                }
                 else
                 {
                     g.DrawLine(p, r.X + Ui.F(2), r.Y + Ui.F(6), r.Right - Ui.F(2), r.Y + Ui.F(6));
@@ -1009,16 +1130,17 @@ namespace Keytrace
                 g.FillRectangle(b, x, 0, ClientSize.Width - x, TopbarH * s);
             Ui.DrawLine(g, x, TopbarH * s - 0.5f, ClientSize.Width, TopbarH * s - 0.5f, Ui.Line, 1);
 
-            string[] titles = { "概览", "热力图", "趋势", "设置" };
-            string[] subs = { "键盘使用情况一览", "颜色越深，使用越多", "按小时统计的变化", "启动、数据与隐私" };
+            string[] titles = { "概览", "热力图", "趋势", "映射", "设置" };
+            string[] subs = { "键盘使用情况一览", "颜色越深，使用越多", "按小时统计的变化", "按键映射", "启动、数据与隐私" };
             Ui.DrawText(g, titles[(int)view], Ui.F15B, Ui.Text,
                 new RectangleF(x + Ui.F(30), Ui.F(16), Ui.F(260), Ui.F(22)));
-            float subW = view == View.Settings ? Ui.F(560) : ClientSize.Width - x - Ui.F(630);
+            bool plainTop = view == View.Settings || view == View.Mappings;
+            float subW = plainTop ? Ui.F(560) : ClientSize.Width - x - Ui.F(630);
             if (subW >= Ui.F(120))
-                Ui.DrawText(g, view == View.Settings ? subs[3] : RangeSub(), Ui.F11, Ui.Text3,
+                Ui.DrawText(g, plainTop ? subs[(int)view] : RangeSub(), Ui.F11, Ui.Text3,
                     new RectangleF(x + Ui.F(30), Ui.F(40), subW, Ui.F(18)));
 
-            if (view != View.Settings)
+            if (view != View.Settings && view != View.Mappings)
             {
                 float rx = ClientSize.Width - Ui.F(30);
                 RectangleF rb = new RectangleF(rx - Ui.F(32), Ui.F(19), Ui.F(32), Ui.F(32));

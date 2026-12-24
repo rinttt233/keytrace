@@ -70,14 +70,16 @@ namespace Keytrace
 
             string dataDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "data");
             GroupManager groups = null;
+            MappingManager mappings = null;
             Recorder recorder = null;
             try
             {
                 groups = new GroupManager(dataDir, groupId);
+                mappings = new MappingManager(dataDir);
                 recorder = new Recorder(groups.Store);
                 recorder.Start();
 
-                MainForm form = new MainForm(groups, recorder, background);
+                MainForm form = new MainForm(groups, mappings, recorder, background);
                 if (reset) form.ResetDataSilent();
                 if (viewIndex > 0) form.SetView(viewIndex - 1);
                 using (TrayContext ctx = new TrayContext(form, background))

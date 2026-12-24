@@ -626,6 +626,137 @@ namespace Keytrace
                 vals, labels);
         }
 
+        // ---------------------------------------------------------- 映射
+
+        private void DrawMappings(Graphics g)
+        {
+            float left = ContentX, top = ContentY, w = ContentW, pad = Ui.F(20);
+            int activeId = mappings.ActiveSetId(groups.ActiveId);
+            MappingSet activeSet = activeId > 0 ? mappings.Find(activeId) : null;
+
+            float hh = Ui.F(66);
+            RectangleF hc = new RectangleF(left, top, w, hh);
+            Ui.Card(g, hc, true);
+            Ui.DrawText(g, "按键映射", Ui.F14B, Ui.Text,
+                new RectangleF(hc.X + pad, hc.Y + Ui.F(14), Ui.F(240), Ui.F(20)));
+            Ui.DrawText(g, "当前分组「" + groups.ActiveName + "」启用哪套映射互不影响；映射配置本身所有分组共用",
+                Ui.F11, Ui.Text2,
+                new RectangleF(hc.X + pad, hc.Y + Ui.F(34), hc.Width - pad * 2 - Ui.F(230), Ui.F(18)));
+            DrawButton(g, new RectangleF(hc.Right - pad - Ui.F(96), hc.Y + Ui.F(16), Ui.F(96), Ui.F(32)),
+                "新建映射", false, "mapnew");
+            if (activeId > 0)
+                DrawButton(g, new RectangleF(hc.Right - pad - Ui.F(96) - Ui.F(78), hc.Y + Ui.F(16), Ui.F(70), Ui.F(32)),
+                    "停用", true, "mapoff");
+
+            float rowH = Ui.F(44);
+            float headH = Ui.F(58);
+            float listY = top + hh + Gap;
+            float listH = headH + mappings.Count * rowH + Ui.F(14);
+            RectangleF lc = new RectangleF(left, listY, w, listH);
+            Ui.Card(g, lc, true);
+            Ui.DrawText(g, "映射配置", Ui.F14B, Ui.Text,
+                new RectangleF(lc.X + pad, lc.Y + Ui.F(14), Ui.F(200), Ui.F(20)));
+            Ui.DrawText(g, "点击一行启用到当前分组 · 所有分组共用这些配置",
+                Ui.F11, Ui.Text2,
+                new RectangleF(lc.X + pad, lc.Y + Ui.F(34), lc.Width - pad * 2, Ui.F(18)));
+
+            for (int i = 0; i < mappings.Count; i++)
+            {
+                MappingSet s = mappings.All[i];
+                bool sel = s.Id == activeId;
+                float ry = lc.Y + headH + i * rowH;
+                RectangleF row = new RectangleF(lc.X + Ui.F(10), ry + 1, lc.Width - Ui.F(20), rowH - 2);
+                if (sel) Ui.FillRound(g, row, Ui.F(8), Color.FromArgb(245, 248, 255));
+                AddHit(row, "mapuse:" + s.Id);
+
+                float cy = ry + rowH / 2;
+                using (Pen p = new Pen(sel ? Ui.Accent : Color.FromArgb(203, 208, 216), Ui.F(1.4f)))
+                    g.DrawEllipse(p, row.X + Ui.F(12), cy - Ui.F(6), Ui.F(12), Ui.F(12));
+                if (sel)
+                    using (SolidBrush b = new SolidBrush(Ui.Accent))
+                        g.FillEllipse(b, row.X + Ui.F(16), cy - Ui.F(2), Ui.F(4), Ui.F(4));
+
+                Ui.DrawText(g, s.Name, Ui.F13, Ui.Text,
+                    new RectangleF(row.X + Ui.F(36), ry + Ui.F(5), row.Width - Ui.F(300), Ui.F(18)));
+                Ui.DrawText(g, s.Rules.Count + " 条规则", Ui.F10, Ui.Text3,
+                    new RectangleF(row.X + Ui.F(36), ry + Ui.F(23), row.Width - Ui.F(300), Ui.F(14)));
+
+                float bx = row.Right - Ui.F(8);
+                if (mappings.Count > 1)
+                {
+                    RectangleF del = new RectangleF(bx - Ui.F(54), ry + Ui.F(8), Ui.F(54), Ui.F(28));
+                    bx = del.X - Ui.F(8);
+                    DrawButton(g, del, "删除", true, "mapdel:" + s.Id);
+                }
+                DrawButton(g, new RectangleF(bx - Ui.F(64), ry + Ui.F(8), Ui.F(64), Ui.F(28)),
+                    "重命名", false, "maprename:" + s.Id);
+                if (sel)
+                    Ui.DrawText(g, "本组使用", Ui.FontPx(10.5f, false), Ui.Accent,
+                        new RectangleF(row.X + row.Width - Ui.F(260), ry, Ui.F(120), rowH),
+                        StringAlignment.Far);
+                if (i < mappings.Count - 1)
+                    Ui.DrawLine(g, lc.X + pad, ry + rowH, lc.Right - pad, ry + rowH, Ui.LineSoft, 1);
+            }
+
+            float rulesY = listY + listH + Gap;
+            int rc = activeSet == null ? 0 : activeSet.Rules.Count;
+            float rulesH = Ui.F(58) + Math.Max(1, rc) * Ui.F(40) + (activeSet == null ? Ui.F(50) : Ui.F(72));
+            RectangleF rcard = new RectangleF(left, rulesY, w, rulesH);
+            Ui.Card(g, rcard, true);
+            Ui.DrawText(g, "映射规则" + (activeSet != null ? " · " + activeSet.Name : ""), Ui.F14B, Ui.Text,
+                new RectangleF(rcard.X + pad, rcard.Y + Ui.F(14), Ui.F(360), Ui.F(20)));
+            Ui.DrawText(g, activeSet == null ? "先在下方点击一套映射，为当前分组启用" :
+                "按下映射键会被替换成被映射键；两边都只能从键盘已有的键里选",
+                Ui.F11, Ui.Text2,
+                new RectangleF(rcard.X + pad, rcard.Y + Ui.F(34), rcard.Width - pad * 2 - Ui.F(120), Ui.F(18)));
+            if (activeSet != null)
+                DrawButton(g, new RectangleF(rcard.Right - pad - Ui.F(96), rcard.Y + Ui.F(16), Ui.F(96), Ui.F(32)),
+                    "添加规则", false, "mapadd");
+
+            if (activeSet == null)
+            {
+                Ui.DrawText(g, "当前分组没有启用映射，按键会按原样输入。", Ui.F12, Ui.Text3,
+                    new RectangleF(rcard.X + pad, rcard.Y + Ui.F(66), rcard.Width - pad * 2, Ui.F(30)));
+            }
+            else if (rc == 0)
+            {
+                Ui.DrawText(g, "还没有规则，点右上角「添加规则」选择按键。", Ui.F12, Ui.Text3,
+                    new RectangleF(rcard.X + pad, rcard.Y + Ui.F(66), rcard.Width - pad * 2, Ui.F(30)));
+            }
+            else
+            {
+                List<int> srcs = new List<int>(activeSet.Rules.Keys);
+                srcs.Sort(delegate (int a, int b)
+                {
+                    return string.Compare(Ui.KeyName(a), Ui.KeyName(b), StringComparison.Ordinal);
+                });
+                for (int i = 0; i < srcs.Count; i++)
+                {
+                    int src = srcs[i];
+                    float ry = rcard.Y + Ui.F(58) + i * Ui.F(40);
+                    float tx = rcard.X + pad;
+                    Ui.DrawText(g, Ui.KeyName(src), Ui.F12, Ui.Text,
+                        new RectangleF(tx, ry, Ui.F(180), Ui.F(40)));
+                    Ui.DrawText(g, "→", Ui.F14B, Ui.Text3,
+                        new RectangleF(tx + Ui.F(190), ry, Ui.F(30), Ui.F(40)),
+                        StringAlignment.Center);
+                    Ui.DrawText(g, Ui.KeyName(activeSet.Rules[src]), Ui.F12, Ui.Text,
+                        new RectangleF(tx + Ui.F(228), ry, Ui.F(180), Ui.F(40)));
+                    DrawButton(g, new RectangleF(rcard.Right - pad - Ui.F(64), ry + Ui.F(6), Ui.F(58), Ui.F(28)),
+                        "删除", true, "maprm:" + src);
+                    if (i < srcs.Count - 1)
+                        Ui.DrawLine(g, rcard.X + pad, ry + Ui.F(40), rcard.Right - pad, ry + Ui.F(40), Ui.LineSoft, 1);
+                }
+            }
+
+            Ui.DrawText(g, "每个分组只记录自己启用了哪套映射；修改规则后，使用同一套映射的分组都会生效。" +
+                "统计里记录的仍是你实际按下的物理键。",
+                Ui.F10, Ui.Text3,
+                new RectangleF(rcard.X + pad, rcard.Bottom - Ui.F(30), rcard.Width - pad * 2, Ui.F(18)));
+            contentHeight = rulesY + rulesH + Ui.F(40);
+            ClampScroll();
+        }
+
         // ---------------------------------------------------------- 设置
 
         private void DrawSettings(Graphics g)
@@ -710,7 +841,7 @@ namespace Keytrace
                 Ui.F11, Ui.Text2,
                 new RectangleF(c3.X + pad, c3.Y + Ui.F(44), c3.Width - pad * 2, Ui.F(40)),
                 StringAlignment.Near, StringAlignment.Near, true);
-            Ui.DrawText(g, "版本 1.3.0 · 原生 WinForms · 已运行 " + UptimeText(), Ui.F10, Ui.Text3,
+            Ui.DrawText(g, "版本 1.4.0 · 原生 WinForms · 已运行 " + UptimeText(), Ui.F10, Ui.Text3,
                 new RectangleF(c3.X + pad, c3.Y + Ui.F(96), c3.Width - pad * 2, Ui.F(18)));
             DrawButton(g, new RectangleF(c3.X + pad, c3.Y + Ui.F(122), Ui.F(118), Ui.F(34)),
                 "退出记录器", false, "quit");
