@@ -6,12 +6,178 @@ using System.Text;
 
 namespace Keytrace
 {
+    public class KeyCombo
+    {
+        public List<int> Keys = new List<int>();
+
+        public KeyCombo() { }
+
+        public KeyCombo(IEnumerable<int> keys)
+        {
+            if (keys != null) Keys.AddRange(keys);
+            Normalize();
+        }
+
+        public KeyCombo Clone()
+        {
+            KeyCombo c = new KeyCombo();
+            c.Keys.AddRange(Keys);
+            return c;
+        }
+
+        public static bool IsModifier(int vk)
+        {
+            int r = ModifierRank(vk);
+            return r >= 0;
+        }
+
+        public static int ModifierRank(int vk)
+        {
+            if (vk == 0x11 || vk == 0xA2 || vk == 0xA3) return 0; // Ctrl
+            if (vk == 0x10 || vk == 0xA0 || vk == 0xA1) return 1; // Shift
+            if (vk == 0x12 || vk == 0xA4 || vk == 0xA5) return 2; // Alt
+            if (vk == 0x5B || vk == 0x5C) return 3;              // Win
+            return -1;
+        }
+
+        public static int CanonicalModifier(int vk)
+        {
+            int r = ModifierRank(vk);
+            if (r == 0) return 0xA2;
+            if (r == 1) return 0xA0;
+            if (r == 2) return 0xA4;
+            if (r == 3) return 0x5B;
+            return vk;
+        }
+
+        public void Normalize()
+        {
+            List<int> mods = new List<int>();
+            List<int> rest = new List<int>();
+            for (int i = 0; i < Keys.Count; i++)
+            {
+                int vk = Keys[i];
+                if (vk <= 0) continue;
+                if (IsModifier(vk))
+                {
+                    int c = CanonicalModifier(vk);
+                    if (!mods.Contains(c)) mods.Add(c);
+                }
+                else if (!rest.Contains(vk)) rest.Add(vk);
+            }
+            mods.Sort(delegate (int a, int b) { return ModifierRank(a).CompareTo(ModifierRank(b)); });
+            Keys.Clear();
+            Keys.AddRange(mods);
+            Keys.AddRange(rest);
+        }
+
+        public string Signature
+        {
+            get
+            {
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < Keys.Count; i++)
+                {
+                    if (i > 0) sb.Append(',');
+                    sb.Append(Keys[i].ToString(CultureInfo.InvariantCulture));
+                }
+                return sb.ToString();
+            }
+        }
+
+        public string Text
+        {
+            get
+            {
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < Keys.Count; i++)
+                {
+                    if (i > 0) sb.Append('+');
+                    int vk = Keys[i];
+                    int r = ModifierRank(vk);
+                    if (r == 0) sb.Append("Ctrl");
+                    else if (r == 1) sb.Append("Shift");
+                    else if (r == 2) sb.Append("Alt");
+                    else if (r == 3) sb.Append("Win");
+                    else sb.Append(Ui.KeyName(vk));
+                }
+                return sb.Length == 0 ? "—" : sb.ToString();
+            }
+        }
+
+        public int ModifierMask
+        {
+            get
+            {
+                int mask = 0;
+                for (int i = 0; i < Keys.Count; i++)
+                {
+                    int r = ModifierRank(Keys[i]);
+                    if (r >= 0) mask |= (1 << r);
+                }
+                return mask;
+            }
+        }
+
+        public int MainKey
+        {
+            get
+            {
+                for (int i = Keys.Count - 1; i >= 0; i--)
+                    if (!IsModifier(Keys[i])) return Keys[i];
+                return 0;
+            }
+        }
+
+        public bool HasModifierOnly
+        {
+            get { return MainKey == 0 && Keys.Count > 0; }
+        }
+
+        public static KeyCombo Parse(string s)
+        {
+            KeyCombo c = new KeyCombo();
+            if (string.IsNullOrEmpty(s)) return c;
+            string[] parts = s.Split(',');
+            for (int i = 0; i < parts.Length; i++)
+            {
+                int vk;
+                if (int.TryParse(parts[i].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out vk))
+                    c.Keys.Add(vk);
+            }
+            c.Normalize();
+            return c;
+        }
+
+        public bool IsValid()
+        {
+            if (Keys.Count == 0 || Keys.Count > 5) return false;
+            for (int i = 0; i < Keys.Count; i++)
+                if (!Ui.IsKnownKey(Keys[i])) return false;
+            return true;
+        }
+    }
+
+    public class MappingRule
+    {
+        public KeyCombo Source = new KeyCombo();
+        public KeyCombo Target = new KeyCombo();
+
+        public MappingRule Clone()
+        {
+            MappingRule r = new MappingRule();
+            r.Source = Source.Clone();
+            r.Target = Target.Clone();
+            return r;
+        }
+    }
+
     public class MappingSet
     {
         public int Id;
         public string Name;
         public long Created;
-        public Dictionary<int, int> Rules = new Dictionary<int, int>();
+        public List<MappingRule> Rules = new List<MappingRule>();
     }
 
     /// <summary>映射配置所有分组共用；每个分组只单独保存“启用哪一套”。</summary>
@@ -75,14 +241,20 @@ namespace Keytrace
                         }
                         else if (p[0] == "rule" && p.Length >= 4)
                         {
+                            // 旧格式：单个键；读到后转换成组合
                             int setId, src, dst;
                             if (!int.TryParse(p[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out setId)) continue;
                             if (!int.TryParse(p[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out src)) continue;
                             if (!int.TryParse(p[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out dst)) continue;
-                            if (!Ui.IsKnownKey(src) || !Ui.IsKnownKey(dst) || src == dst) continue;
-                            MappingSet s = Find(setId);
-                            if (s == null) continue;
-                            s.Rules[src] = dst;
+                            KeyCombo cs = new KeyCombo(new int[] { src });
+                            KeyCombo ct = new KeyCombo(new int[] { dst });
+                            AddLoadedRule(setId, cs, ct);
+                        }
+                        else if (p[0] == "rule2" && p.Length >= 4)
+                        {
+                            int setId;
+                            if (!int.TryParse(p[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out setId)) continue;
+                            AddLoadedRule(setId, KeyCombo.Parse(p[2]), KeyCombo.Parse(p[3]));
                         }
                     }
                 }
@@ -100,20 +272,36 @@ namespace Keytrace
             sets.Sort(delegate (MappingSet a, MappingSet b) { return a.Id.CompareTo(b.Id); });
         }
 
+        private void AddLoadedRule(int setId, KeyCombo src, KeyCombo dst)
+        {
+            MappingSet s = Find(setId);
+            if (s == null) return;
+            if (!src.IsValid() || !dst.IsValid()) return;
+            if (src.Signature == dst.Signature) return;
+            for (int i = 0; i < s.Rules.Count; i++)
+                if (s.Rules[i].Source.Signature == src.Signature) return;
+            MappingRule r = new MappingRule();
+            r.Source = src;
+            r.Target = dst;
+            s.Rules.Add(r);
+        }
+
         private void Save()
         {
             StringBuilder sb = new StringBuilder();
-            sb.AppendLine("# Keytrace mappings v1");
+            sb.AppendLine("# Keytrace mappings v2");
             for (int i = 0; i < sets.Count; i++)
             {
                 MappingSet s = sets[i];
                 sb.Append("set\t").Append(s.Id.ToString(CultureInfo.InvariantCulture)).Append('\t')
                   .Append(s.Name.Replace('\t', ' ')).Append('\t')
                   .Append(s.Created.ToString(CultureInfo.InvariantCulture)).Append('\n');
-                foreach (KeyValuePair<int, int> kv in s.Rules)
-                    sb.Append("rule\t").Append(s.Id.ToString(CultureInfo.InvariantCulture)).Append('\t')
-                      .Append(kv.Key.ToString(CultureInfo.InvariantCulture)).Append('\t')
-                      .Append(kv.Value.ToString(CultureInfo.InvariantCulture)).Append('\n');
+                for (int j = 0; j < s.Rules.Count; j++)
+                {
+                    MappingRule r = s.Rules[j];
+                    sb.Append("rule2\t").Append(s.Id.ToString(CultureInfo.InvariantCulture)).Append('\t')
+                      .Append(r.Source.Signature).Append('\t').Append(r.Target.Signature).Append('\n');
+                }
             }
             string tmp = file + ".tmp";
             try
@@ -169,21 +357,43 @@ namespace Keytrace
             return true;
         }
 
-        public void AddOrUpdateRule(int setId, int src, int dst)
+        public void AddOrUpdateRule(int setId, KeyCombo src, KeyCombo dst)
         {
-            if (!Ui.IsKnownKey(src) || !Ui.IsKnownKey(dst)) throw new ArgumentException("只能选择键盘上存在的按键。");
-            if (src == dst) throw new ArgumentException("映射键和被映射键不能相同。");
+            src = src == null ? new KeyCombo() : src.Clone();
+            dst = dst == null ? new KeyCombo() : dst.Clone();
+            if (!src.IsValid() || !dst.IsValid()) throw new ArgumentException("只能选择键盘上存在的按键。");
+            if (src.Signature == dst.Signature) throw new ArgumentException("映射键和被映射键不能相同。");
             MappingSet s = Find(setId);
             if (s == null) throw new ArgumentException("映射不存在。");
-            s.Rules[src] = dst;
+            for (int i = 0; i < s.Rules.Count; i++)
+            {
+                if (s.Rules[i].Source.Signature == src.Signature)
+                {
+                    s.Rules[i].Target = dst;
+                    Save();
+                    return;
+                }
+            }
+            MappingRule r = new MappingRule();
+            r.Source = src;
+            r.Target = dst;
+            s.Rules.Add(r);
             Save();
         }
 
-        public void RemoveRule(int setId, int src)
+        public void RemoveRule(int setId, string sourceSignature)
         {
             MappingSet s = Find(setId);
             if (s == null) return;
-            if (s.Rules.Remove(src)) Save();
+            for (int i = 0; i < s.Rules.Count; i++)
+            {
+                if (s.Rules[i].Source.Signature == sourceSignature)
+                {
+                    s.Rules.RemoveAt(i);
+                    Save();
+                    return;
+                }
+            }
         }
 
         // ---------------------------------------------------------- 每个分组独立选择
@@ -218,12 +428,14 @@ namespace Keytrace
             catch { }
         }
 
-        public Dictionary<int, int> RulesForGroup(int groupId)
+        public List<MappingRule> RulesForGroup(int groupId)
         {
             int id = ActiveSetId(groupId);
             MappingSet s = id > 0 ? Find(id) : null;
-            if (s == null) return new Dictionary<int, int>();
-            return new Dictionary<int, int>(s.Rules);
+            List<MappingRule> list = new List<MappingRule>();
+            if (s == null) return list;
+            for (int i = 0; i < s.Rules.Count; i++) list.Add(s.Rules[i].Clone());
+            return list;
         }
     }
 }

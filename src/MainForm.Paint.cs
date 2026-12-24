@@ -725,26 +725,26 @@ namespace Keytrace
             }
             else
             {
-                List<int> srcs = new List<int>(activeSet.Rules.Keys);
-                srcs.Sort(delegate (int a, int b)
+                List<MappingRule> rules = new List<MappingRule>(activeSet.Rules);
+                rules.Sort(delegate (MappingRule a, MappingRule b)
                 {
-                    return string.Compare(Ui.KeyName(a), Ui.KeyName(b), StringComparison.Ordinal);
+                    return string.Compare(a.Source.Text, b.Source.Text, StringComparison.Ordinal);
                 });
-                for (int i = 0; i < srcs.Count; i++)
+                for (int i = 0; i < rules.Count; i++)
                 {
-                    int src = srcs[i];
+                    MappingRule rule = rules[i];
                     float ry = rcard.Y + Ui.F(58) + i * Ui.F(40);
                     float tx = rcard.X + pad;
-                    Ui.DrawText(g, Ui.KeyName(src), Ui.F12, Ui.Text,
+                    Ui.DrawText(g, rule.Source.Text, Ui.F12, Ui.Text,
                         new RectangleF(tx, ry, Ui.F(180), Ui.F(40)));
                     Ui.DrawText(g, "→", Ui.F14B, Ui.Text3,
                         new RectangleF(tx + Ui.F(190), ry, Ui.F(30), Ui.F(40)),
                         StringAlignment.Center);
-                    Ui.DrawText(g, Ui.KeyName(activeSet.Rules[src]), Ui.F12, Ui.Text,
+                    Ui.DrawText(g, rule.Target.Text, Ui.F12, Ui.Text,
                         new RectangleF(tx + Ui.F(228), ry, Ui.F(180), Ui.F(40)));
                     DrawButton(g, new RectangleF(rcard.Right - pad - Ui.F(64), ry + Ui.F(6), Ui.F(58), Ui.F(28)),
-                        "删除", true, "maprm:" + src);
-                    if (i < srcs.Count - 1)
+                        "删除", true, "maprm:" + rule.Source.Signature);
+                    if (i < rules.Count - 1)
                         Ui.DrawLine(g, rcard.X + pad, ry + Ui.F(40), rcard.Right - pad, ry + Ui.F(40), Ui.LineSoft, 1);
                 }
             }
@@ -841,7 +841,7 @@ namespace Keytrace
                 Ui.F11, Ui.Text2,
                 new RectangleF(c3.X + pad, c3.Y + Ui.F(44), c3.Width - pad * 2, Ui.F(40)),
                 StringAlignment.Near, StringAlignment.Near, true);
-            Ui.DrawText(g, "版本 1.4.0 · 原生 WinForms · 已运行 " + UptimeText(), Ui.F10, Ui.Text3,
+            Ui.DrawText(g, "版本 1.5.0 · 原生 WinForms · 已运行 " + UptimeText(), Ui.F10, Ui.Text3,
                 new RectangleF(c3.X + pad, c3.Y + Ui.F(96), c3.Width - pad * 2, Ui.F(18)));
             DrawButton(g, new RectangleF(c3.X + pad, c3.Y + Ui.F(122), Ui.F(118), Ui.F(34)),
                 "退出记录器", false, "quit");

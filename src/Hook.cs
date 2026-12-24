@@ -128,8 +128,13 @@ namespace Keytrace
         private readonly object gate = new object();
         private readonly Dictionary<int, Press> pressed = new Dictionary<int, Press>();
         private readonly Dictionary<Key, Stat> pending = new Dictionary<Key, Stat>();
-        private volatile Dictionary<int, int> keyMap = new Dictionary<int, int>();
-        private readonly Dictionary<int, int> heldTargets = new Dictionary<int, int>();
+        private volatile List<MappingRule> keyMap = new List<MappingRule>();
+        private readonly HashSet<int> physicalDown = new HashSet<int>();
+        private readonly Dictionary<int, KeyCombo> comboHeld = new Dictionary<int, KeyCombo>();
+        private readonly HashSet<int> swallowUps = new HashSet<int>();
+        private bool captureActive;
+        private readonly HashSet<int> captureDown = new HashSet<int>();
+        private Action<KeyCombo> captureCallback;
         private readonly object mapGate = new object();
         private readonly ManualResetEvent flushEvent = new ManualResetEvent(false);
         private readonly ManualResetEvent ready = new ManualResetEvent(false);
@@ -234,9 +239,22 @@ namespace Keytrace
                 bool ownsInject = injected && kb.dwExtraInfo == InjectTag;
 
                 bool handled = false;
-                if (!ownsInject && (down || up)) handled = HandleMapping(vk, down);
+                bool suppressRecord = false;
+                Action<KeyCombo> callback = null;
+                KeyCombo captured = null;
+                if (!ownsInject && (down || up))
+                {
+                    lock (mapGate)
+                    {
+                        handled = HandleInputLocked(vk, down, up, out suppressRecord, ref callback, ref captured);
+                    }
+                    if (callback != null)
+                    {
+                        try { callback(captured); } catch { }
+                    }
+                }
 
-                if (!ownsInject)
+                if (!ownsInject && !suppressRecord)
                 {
                     double now = (double)Stopwatch.GetTimestamp() / Stopwatch.Frequency;
                     if (down)
@@ -268,44 +286,189 @@ namespace Keytrace
             return CallNextHookEx(hook, nCode, wParam, lParam);
         }
 
-        private bool HandleMapping(int vk, bool down)
+        private bool HandleInputLocked(int vk, bool down, bool up, out bool suppressRecord,
+            ref Action<KeyCombo> callback, ref KeyCombo captured)
+        {
+            suppressRecord = false;
+            if (captureActive)
+            {
+                suppressRecord = true;
+                if (down)
+                {
+                    if (vk == 0x1B)
+                    {
+                        callback = captureCallback;
+                        captured = null;
+                        captureCallback = null;
+                        captureActive = false;
+                        foreach (int k in captureDown) swallowUps.Add(k);
+                        swallowUps.Add(vk);
+                        captureDown.Clear();
+                        return true;
+                    }
+                    if (captureDown.Contains(vk)) return true;
+                    captureDown.Add(vk);
+                    if (!KeyCombo.IsModifier(vk))
+                    {
+                        KeyCombo c = new KeyCombo(captureDown);
+                        foreach (int k in captureDown) swallowUps.Add(k);
+                        callback = captureCallback;
+                        captured = c;
+                        captureCallback = null;
+                        captureActive = false;
+                        captureDown.Clear();
+                    }
+                    return true;
+                }
+                if (up)
+                {
+                    if (!captureDown.Contains(vk)) return true;
+                    if (KeyCombo.IsModifier(vk))
+                    {
+                        KeyCombo c = new KeyCombo(captureDown);
+                        foreach (int k in captureDown) swallowUps.Add(k);
+                        callback = captureCallback;
+                        captured = c;
+                        captureCallback = null;
+                        captureActive = false;
+                        captureDown.Clear();
+                    }
+                    else
+                    {
+                        captureDown.Remove(vk);
+                    }
+                    return true;
+                }
+                return true;
+            }
+
+            if (swallowUps.Contains(vk))
+            {
+                if (up) swallowUps.Remove(vk);
+                suppressRecord = true;
+                return true;
+            }
+            if (down) physicalDown.Add(vk);
+            else if (up) physicalDown.Remove(vk);
+
+            if (down)
+            {
+                if (comboHeld.ContainsKey(vk)) return true;
+                List<MappingRule> map = keyMap;
+                for (int i = 0; i < map.Count; i++)
+                {
+                    MappingRule r = map[i];
+                    KeyCombo src = r.Source;
+                    int main = src.MainKey;
+                    if (main != 0)
+                    {
+                        if (vk != main) continue;
+                        if (CurrentModifierMaskLocked() != src.ModifierMask) continue;
+                        if (!AllComboKeysHeldLocked(src)) continue;
+                    }
+                    else
+                    {
+                        if (!KeyCombo.IsModifier(vk)) continue;
+                        if (CurrentModifierMaskLocked() != src.ModifierMask) continue;
+                        if (!AllComboKeysHeldLocked(src)) continue;
+                    }
+                    comboHeld[vk] = r.Target.Clone();
+                    LiftAndInjectLocked(r.Target, src.ModifierMask, vk);
+                    return true;
+                }
+                return false;
+            }
+            if (up)
+            {
+                if (comboHeld.Remove(vk)) return true;
+                return false;
+            }
+            return false;
+        }
+
+        private int CurrentModifierMaskLocked()
+        {
+            int mask = 0;
+            foreach (int k in physicalDown)
+            {
+                int r = KeyCombo.ModifierRank(k);
+                if (r >= 0) mask |= (1 << r);
+            }
+            return mask;
+        }
+
+        private bool AllComboKeysHeldLocked(KeyCombo c)
+        {
+            int mask = CurrentModifierMaskLocked();
+            for (int i = 0; i < c.Keys.Count; i++)
+            {
+                int k = c.Keys[i];
+                int r = KeyCombo.ModifierRank(k);
+                if (r >= 0)
+                {
+                    if ((mask & (1 << r)) == 0) return false;
+                }
+                else if (!physicalDown.Contains(k)) return false;
+            }
+            return true;
+        }
+
+        private void LiftAndInjectLocked(KeyCombo target, int sourceModMask, int triggerVk)
+        {
+            List<int> lifted = new List<int>();
+            if (sourceModMask != 0)
+            {
+                foreach (int k in physicalDown)
+                {
+                    int r = KeyCombo.ModifierRank(k);
+                    if (r >= 0 && r != -1 && (sourceModMask & (1 << r)) != 0)
+                    {
+                        if (k == triggerVk) continue;
+                        SendKey(k, true);
+                        lifted.Add(k);
+                    }
+                }
+            }
+            for (int i = 0; i < target.Keys.Count; i++) SendKey(target.Keys[i], false);
+            for (int i = target.Keys.Count - 1; i >= 0; i--) SendKey(target.Keys[i], true);
+            for (int i = 0; i < lifted.Count; i++)
+                if (physicalDown.Contains(lifted[i])) SendKey(lifted[i], false);
+        }
+
+        /// <summary>切换当前生效的映射。</summary>
+        public void SetMapping(List<MappingRule> map)
         {
             lock (mapGate)
             {
-                Dictionary<int, int> map = keyMap;
-                if (down)
+                List<MappingRule> list = new List<MappingRule>();
+                if (map != null)
                 {
-                    int target;
-                    if (map.TryGetValue(vk, out target) && target != vk)
-                    {
-                        heldTargets[vk] = target;
-                        SendKey(target, false);
-                        return true;
-                    }
-                    return false;
+                    for (int i = 0; i < map.Count; i++) list.Add(map[i].Clone());
                 }
-                int held;
-                if (heldTargets.TryGetValue(vk, out held))
-                {
-                    heldTargets.Remove(vk);
-                    SendKey(held, true);
-                    return true;
-                }
-                int t;
-                if (map.TryGetValue(vk, out t) && t != vk)
-                    return true;
-                return false;
+                keyMap = list;
             }
         }
 
-        /// <summary>切换当前生效的映射；换映射时释放已经按住的映射目标，避免卡键。</summary>
-        public void SetMapping(Dictionary<int, int> map)
+        /// <summary>进入按键监听：期间吞掉按键，完成（或 Esc 取消）后回调；取消时参数为 null。</summary>
+        public void StartCapture(Action<KeyCombo> callback)
         {
             lock (mapGate)
             {
-                foreach (KeyValuePair<int, int> kv in heldTargets) SendKey(kv.Value, true);
-                heldTargets.Clear();
-                keyMap = map == null ? new Dictionary<int, int>() : new Dictionary<int, int>(map);
+                captureActive = true;
+                captureDown.Clear();
+                captureCallback = callback;
+            }
+        }
+
+        public void CancelCapture()
+        {
+            lock (mapGate)
+            {
+                if (!captureActive) return;
+                foreach (int k in captureDown) swallowUps.Add(k);
+                captureDown.Clear();
+                captureCallback = null;
+                captureActive = false;
             }
         }
 
@@ -437,7 +600,16 @@ namespace Keytrace
             if (hookTid != 0) PostThreadMessage(hookTid, WM_QUIT, IntPtr.Zero, IntPtr.Zero);
             try { if (hookThread != null) hookThread.Join(2000); } catch { }
             try { if (flushThread != null) flushThread.Join(3000); } catch { }
-            SetMapping(null);
+            lock (mapGate)
+            {
+                captureActive = false;
+                captureCallback = null;
+                captureDown.Clear();
+                keyMap = new List<MappingRule>();
+                comboHeld.Clear();
+                swallowUps.Clear();
+                physicalDown.Clear();
+            }
             FlushPending();
             Ok = false;
         }

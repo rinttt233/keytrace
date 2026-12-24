@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
 
@@ -7,21 +6,23 @@ namespace Keytrace
 {
     public class MappingRuleDialog : Form
     {
-        private class KeyOption
+        private readonly Recorder recorder;
+        private KeyCombo sourceCombo;
+        private KeyCombo targetCombo;
+        private readonly Button fromBtn;
+        private readonly Button toBtn;
+        private readonly Label status;
+        private int capturing; // 0 无, 1 映射键, 2 被映射键
+
+        public KeyCombo SourceCombo { get { return sourceCombo; } }
+        public KeyCombo TargetCombo { get { return targetCombo; } }
+
+        public MappingRuleDialog(KeyCombo source, KeyCombo target, Recorder recorder)
         {
-            public int Vk;
-            public string Name;
-            public override string ToString() { return Name; }
-        }
+            this.recorder = recorder;
+            sourceCombo = source == null ? new KeyCombo() : source.Clone();
+            targetCombo = target == null ? new KeyCombo() : target.Clone();
 
-        private readonly ComboBox fromBox;
-        private readonly ComboBox toBox;
-
-        public int SourceVk { get { KeyOption o = fromBox.SelectedItem as KeyOption; return o == null ? 0 : o.Vk; } }
-        public int TargetVk { get { KeyOption o = toBox.SelectedItem as KeyOption; return o == null ? 0 : o.Vk; } }
-
-        public MappingRuleDialog(int sourceVk, int targetVk)
-        {
             Text = "添加映射规则";
             FormBorderStyle = FormBorderStyle.FixedDialog;
             StartPosition = FormStartPosition.CenterParent;
@@ -30,89 +31,79 @@ namespace Keytrace
             ShowInTaskbar = false;
             BackColor = Color.White;
             AutoScaleMode = AutoScaleMode.None;
-            ClientSize = new Size(Ui.Px(420), Ui.Px(200));
+            ClientSize = new Size(Ui.Px(600), Ui.Px(250));
 
             Label l1 = new Label();
-            l1.Text = "映射键";
+            l1.Text = "映射键（按下的键）";
             l1.Font = Ui.F12;
             l1.ForeColor = Ui.Text2;
             l1.AutoSize = true;
-            l1.Location = new Point(Ui.Px(24), Ui.Px(20));
+            l1.Location = new Point(Ui.Px(24), Ui.Px(18));
             Controls.Add(l1);
 
-            fromBox = new ComboBox();
-            fromBox.Font = Ui.F12;
-            fromBox.DropDownStyle = ComboBoxStyle.DropDownList;
-            fromBox.Location = new Point(Ui.Px(24), Ui.Px(46));
-            fromBox.Width = Ui.Px(160);
-            fromBox.DropDownHeight = Ui.Px(260);
-            Controls.Add(fromBox);
+            fromBtn = new Button();
+            fromBtn.Font = Ui.F13;
+            fromBtn.FlatStyle = FlatStyle.System;
+            fromBtn.Location = new Point(Ui.Px(24), Ui.Px(44));
+            fromBtn.Size = new Size(Ui.Px(250), Ui.Px(36));
+            fromBtn.Click += delegate { StartCapture(1); };
+            Controls.Add(fromBtn);
 
             Label arrow = new Label();
             arrow.Text = "→";
             arrow.Font = Ui.F14B;
             arrow.ForeColor = Ui.Text2;
             arrow.AutoSize = true;
-            arrow.Location = new Point(Ui.Px(194), Ui.Px(46));
+            arrow.Location = new Point(Ui.Px(279), Ui.Px(48));
             Controls.Add(arrow);
 
             Label l2 = new Label();
-            l2.Text = "被映射键";
+            l2.Text = "被映射键（变成的键）";
             l2.Font = Ui.F12;
             l2.ForeColor = Ui.Text2;
             l2.AutoSize = true;
-            l2.Location = new Point(Ui.Px(236), Ui.Px(20));
+            l2.Location = new Point(Ui.Px(302), Ui.Px(18));
             Controls.Add(l2);
 
-            toBox = new ComboBox();
-            toBox.Font = Ui.F12;
-            toBox.DropDownStyle = ComboBoxStyle.DropDownList;
-            toBox.Location = new Point(Ui.Px(236), Ui.Px(46));
-            toBox.Width = Ui.Px(160);
-            toBox.DropDownHeight = Ui.Px(260);
-            Controls.Add(toBox);
-
-            List<int> keys = Ui.KnownKeyIds();
-            int fromIndex = 0, toIndex = 1;
-            for (int i = 0; i < keys.Count; i++)
-            {
-                KeyOption opt = new KeyOption();
-                opt.Vk = keys[i];
-                opt.Name = Ui.KeyName(keys[i]);
-                fromBox.Items.Add(opt);
-                toBox.Items.Add(opt);
-                if (opt.Vk == sourceVk) fromIndex = i;
-                if (opt.Vk == targetVk) toIndex = i;
-            }
-            if (fromIndex >= keys.Count) fromIndex = 0;
-            if (toIndex >= keys.Count) toIndex = keys.Count > 1 ? 1 : 0;
-            if (toIndex == fromIndex && keys.Count > 1) toIndex = fromIndex == 0 ? 1 : 0;
-            fromBox.SelectedIndex = fromIndex;
-            toBox.SelectedIndex = toIndex;
+            toBtn = new Button();
+            toBtn.Font = Ui.F13;
+            toBtn.FlatStyle = FlatStyle.System;
+            toBtn.Location = new Point(Ui.Px(302), Ui.Px(44));
+            toBtn.Size = new Size(Ui.Px(274), Ui.Px(36));
+            toBtn.Click += delegate { StartCapture(2); };
+            Controls.Add(toBtn);
 
             Label hint = new Label();
-            hint.Text = "只能从列表里选键盘上存在的按键；按下左边这个键会变成右边那个键。";
+            hint.Text = "点上面的框开始监听，然后按下按键或按键组合（如 Ctrl+Shift+A），会自动填进去；按 Esc 取消监听。";
             hint.Font = Ui.F10;
             hint.ForeColor = Ui.Text3;
-            hint.AutoSize = true;
-            hint.Location = new Point(Ui.Px(24), Ui.Px(80));
+            hint.Location = new Point(Ui.Px(24), Ui.Px(94));
+            hint.Size = new Size(Ui.Px(552), Ui.Px(40));
             Controls.Add(hint);
+
+            status = new Label();
+            status.Font = Ui.F11;
+            status.ForeColor = Ui.Text2;
+            status.Location = new Point(Ui.Px(24), Ui.Px(140));
+            status.Size = new Size(Ui.Px(552), Ui.Px(20));
+            Controls.Add(status);
 
             Button ok = new Button();
             ok.Text = "确定";
             ok.Font = Ui.F12;
             ok.FlatStyle = FlatStyle.System;
-            ok.Location = new Point(Ui.Px(252), Ui.Px(140));
+            ok.Location = new Point(Ui.Px(424), Ui.Px(192));
             ok.Width = Ui.Px(78);
             ok.Height = Ui.Px(32);
             ok.Click += delegate
             {
-                if (SourceVk == 0 || TargetVk == 0)
+                if (capturing != 0) { recorder.CancelCapture(); capturing = 0; }
+                if (!sourceCombo.IsValid() || !targetCombo.IsValid())
                 {
-                    MessageBox.Show(this, "请选择两个按键。", "Keytrace");
+                    MessageBox.Show(this, "请先点击两个框，分别按下映射键和被映射键。", "Keytrace");
                     return;
                 }
-                if (SourceVk == TargetVk)
+                if (sourceCombo.Signature == targetCombo.Signature)
                 {
                     MessageBox.Show(this, "映射键和被映射键不能相同。", "Keytrace");
                     return;
@@ -126,14 +117,62 @@ namespace Keytrace
             cancel.Text = "取消";
             cancel.Font = Ui.F12;
             cancel.FlatStyle = FlatStyle.System;
-            cancel.Location = new Point(Ui.Px(338), Ui.Px(140));
-            cancel.Width = Ui.Px(60);
+            cancel.Location = new Point(Ui.Px(510), Ui.Px(192));
+            cancel.Width = Ui.Px(66);
             cancel.Height = Ui.Px(32);
             cancel.DialogResult = DialogResult.Cancel;
             Controls.Add(cancel);
 
-            AcceptButton = ok;
+            AcceptButton = null;
             CancelButton = cancel;
+            RefreshButtons();
+            status.Text = "点击上面的框开始监听按键";
+            FormClosed += delegate { recorder.CancelCapture(); };
+        }
+
+        private void RefreshButtons()
+        {
+            fromBtn.Text = sourceCombo != null && sourceCombo.Keys.Count > 0 ? sourceCombo.Text : "点击这里按键…";
+            toBtn.Text = targetCombo != null && targetCombo.Keys.Count > 0 ? targetCombo.Text : "点击这里按键…";
+        }
+
+        private void StartCapture(int which)
+        {
+            if (capturing != 0) recorder.CancelCapture();
+            capturing = which;
+            fromBtn.Text = which == 1 ? "请按下按键…" : (sourceCombo.Keys.Count > 0 ? sourceCombo.Text : "点击这里按键…");
+            toBtn.Text = which == 2 ? "请按下按键…" : (targetCombo.Keys.Count > 0 ? targetCombo.Text : "点击这里按键…");
+            status.Text = which == 1 ? "正在监听映射键…（Esc 取消）" : "正在监听被映射键…（Esc 取消）";
+            recorder.StartCapture(delegate (KeyCombo combo)
+            {
+                if (IsDisposed) return;
+                try
+                {
+                    BeginInvoke(new Action(delegate { OnCaptured(which, combo); }));
+                }
+                catch { }
+            });
+        }
+
+        private void OnCaptured(int which, KeyCombo combo)
+        {
+            if (capturing != which) return;
+            capturing = 0;
+            if (combo == null)
+            {
+                status.Text = "已取消监听";
+            }
+            else if (which == 1)
+            {
+                sourceCombo = combo;
+                status.Text = "已识别映射键：" + combo.Text;
+            }
+            else
+            {
+                targetCombo = combo;
+                status.Text = "已识别被映射键：" + combo.Text;
+            }
+            RefreshButtons();
         }
     }
 }

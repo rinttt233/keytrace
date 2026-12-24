@@ -352,17 +352,18 @@ namespace Keytrace
                 MessageBox.Show(this, "先在上方点击一套映射，为当前分组启用。", "Keytrace");
                 return;
             }
-            using (MappingRuleDialog dlg = new MappingRuleDialog(0x41, 0x42))
+            using (MappingRuleDialog dlg = new MappingRuleDialog(
+                new KeyCombo(new int[] { 0x41 }), new KeyCombo(new int[] { 0x42 }), recorder))
             {
                 if (dlg.ShowDialog(this) != DialogResult.OK) return;
-                try { mappings.AddOrUpdateRule(setId, dlg.SourceVk, dlg.TargetVk); }
+                try { mappings.AddOrUpdateRule(setId, dlg.SourceCombo, dlg.TargetCombo); }
                 catch (Exception ex) { MessageBox.Show(this, ex.Message, "Keytrace"); return; }
                 ApplyMapping();
                 Refresh();
             }
         }
 
-        private void RemoveMappingRule(int src)
+        private void RemoveMappingRule(string src)
         {
             int setId = mappings.ActiveSetId(groups.ActiveId);
             if (setId <= 0) return;
@@ -751,7 +752,7 @@ namespace Keytrace
             else if (a.StartsWith("mapuse:")) SetGroupMapping(int.Parse(a.Substring(7)));
             else if (a.StartsWith("maprename:")) RenameMappingSet(int.Parse(a.Substring(10)));
             else if (a.StartsWith("mapdel:")) DeleteMappingSet(int.Parse(a.Substring(7)));
-            else if (a.StartsWith("maprm:")) RemoveMappingRule(int.Parse(a.Substring(6)));
+            else if (a.StartsWith("maprm:")) RemoveMappingRule(a.Substring(6));
         }
 
         private void OnMouseWheel(object sender, MouseEventArgs e)
