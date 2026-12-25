@@ -137,6 +137,7 @@ namespace Keytrace
         private volatile List<MappingRule> keyMap = new List<MappingRule>();
         private readonly HashSet<int> physicalDown = new HashSet<int>();
         private readonly Dictionary<int, HeldCombo> comboHeld = new Dictionary<int, HeldCombo>();
+        private readonly Dictionary<int, int> targetRefs = new Dictionary<int, int>();
         private readonly HashSet<int> swallowUps = new HashSet<int>();
         private bool captureActive;
         private readonly HashSet<int> captureDown = new HashSet<int>();
@@ -477,14 +478,32 @@ namespace Keytrace
                     }
                 }
             }
-            for (int i = 0; i < target.Keys.Count; i++) SendKey(target.Keys[i], false);
+            for (int i = 0; i < target.Keys.Count; i++)
+            {
+                // 多个物理键映射到同一个目标键时用引用计数，先松开的那个不能把仍被另一个源需要的目标键提前松开。
+                int n;
+                targetRefs.TryGetValue(target.Keys[i], out n);
+                targetRefs[target.Keys[i]] = n + 1;
+                if (n == 0) SendKey(target.Keys[i], false);
+            }
             return hc;
         }
 
         private void ReleaseTargetLocked(HeldCombo hc)
         {
             if (hc == null) return;
-            for (int i = hc.Target.Keys.Count - 1; i >= 0; i--) SendKey(hc.Target.Keys[i], true);
+            for (int i = hc.Target.Keys.Count - 1; i >= 0; i--)
+            {
+                int k = hc.Target.Keys[i];
+                int n;
+                if (targetRefs.TryGetValue(k, out n))
+                {
+                    n--;
+                    if (n > 0) { targetRefs[k] = n; continue; }
+                    targetRefs.Remove(k);
+                }
+                if (!physicalDown.Contains(k)) SendKey(k, true);
+            }
             for (int i = 0; i < hc.Lifted.Count; i++)
                 if (physicalDown.Contains(hc.Lifted[i])) SendKey(hc.Lifted[i], false);
         }
@@ -493,6 +512,9 @@ namespace Keytrace
         {
             foreach (KeyValuePair<int, HeldCombo> kv in comboHeld) ReleaseTargetLocked(kv.Value);
             comboHeld.Clear();
+            foreach (int k in targetRefs.Keys)
+                if (!physicalDown.Contains(k)) SendKey(k, true);
+            targetRefs.Clear();
         }
 
         /// <summary>切换当前生效的映射；释放已按住的映射目标，避免卡键。</summary>
@@ -668,7 +690,7 @@ namespace Keytrace
                 captureCallback = null;
                 captureDown.Clear();
                 keyMap = new List<MappingRule>();
-                comboHeld.Clear();
+                ReleaseAllHeldLocked();
                 swallowUps.Clear();
                 physicalDown.Clear();
             }
