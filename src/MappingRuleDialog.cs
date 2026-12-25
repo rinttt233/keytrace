@@ -31,7 +31,7 @@ namespace Keytrace
             ShowInTaskbar = false;
             BackColor = Color.White;
             AutoScaleMode = AutoScaleMode.None;
-            ClientSize = new Size(Ui.Px(600), Ui.Px(250));
+            ClientSize = new Size(Ui.Px(600), Ui.Px(266));
 
             Label l1 = new Label();
             l1.Text = "映射键（按下的键）";
@@ -73,18 +73,60 @@ namespace Keytrace
             toBtn.Click += delegate { StartCapture(2); };
             Controls.Add(toBtn);
 
+            Button fromPick = new Button();
+            fromPick.Text = "手动选择…";
+            fromPick.Font = Ui.F11;
+            fromPick.FlatStyle = FlatStyle.System;
+            fromPick.Location = new Point(Ui.Px(24), Ui.Px(86));
+            fromPick.Width = Ui.Px(140);
+            fromPick.Height = Ui.Px(28);
+            fromPick.Click += delegate
+            {
+                if (capturing != 0) { recorder.CancelCapture(); capturing = 0; RefreshButtons(); }
+                int init = sourceCombo.Keys.Count > 0 ? sourceCombo.Keys[sourceCombo.Keys.Count - 1] : 0x41;
+                using (KeyPickDialog pick = new KeyPickDialog(init))
+                {
+                    if (pick.ShowDialog(this) != DialogResult.OK) return;
+                    sourceCombo = new KeyCombo(new int[] { pick.SelectedVk });
+                    status.Text = "已手动选择映射键：" + sourceCombo.Text;
+                    RefreshButtons();
+                }
+            };
+            Controls.Add(fromPick);
+
+            Button toPick = new Button();
+            toPick.Text = "手动选择…";
+            toPick.Font = Ui.F11;
+            toPick.FlatStyle = FlatStyle.System;
+            toPick.Location = new Point(Ui.Px(302), Ui.Px(86));
+            toPick.Width = Ui.Px(140);
+            toPick.Height = Ui.Px(28);
+            toPick.Click += delegate
+            {
+                if (capturing != 0) { recorder.CancelCapture(); capturing = 0; RefreshButtons(); }
+                int init = targetCombo.Keys.Count > 0 ? targetCombo.Keys[targetCombo.Keys.Count - 1] : 0x42;
+                using (KeyPickDialog pick = new KeyPickDialog(init))
+                {
+                    if (pick.ShowDialog(this) != DialogResult.OK) return;
+                    targetCombo = new KeyCombo(new int[] { pick.SelectedVk });
+                    status.Text = "已手动选择被映射键：" + targetCombo.Text;
+                    RefreshButtons();
+                }
+            };
+            Controls.Add(toPick);
+
             Label hint = new Label();
-            hint.Text = "点上面的框开始监听，然后按下按键或按键组合（如 Ctrl+Shift+A），会自动填进去；按 Esc 取消监听。";
+            hint.Text = "点上面的框开始监听，然后按下按键或按键组合（如 Ctrl+Shift+A）自动填入，Esc 取消；也可以点「手动选择」从列表里选单个键。";
             hint.Font = Ui.F10;
             hint.ForeColor = Ui.Text3;
-            hint.Location = new Point(Ui.Px(24), Ui.Px(94));
-            hint.Size = new Size(Ui.Px(552), Ui.Px(40));
+            hint.Location = new Point(Ui.Px(24), Ui.Px(122));
+            hint.Size = new Size(Ui.Px(552), Ui.Px(44));
             Controls.Add(hint);
 
             status = new Label();
             status.Font = Ui.F11;
             status.ForeColor = Ui.Text2;
-            status.Location = new Point(Ui.Px(24), Ui.Px(140));
+            status.Location = new Point(Ui.Px(24), Ui.Px(168));
             status.Size = new Size(Ui.Px(552), Ui.Px(20));
             Controls.Add(status);
 
@@ -92,7 +134,7 @@ namespace Keytrace
             ok.Text = "确定";
             ok.Font = Ui.F12;
             ok.FlatStyle = FlatStyle.System;
-            ok.Location = new Point(Ui.Px(424), Ui.Px(192));
+            ok.Location = new Point(Ui.Px(424), Ui.Px(208));
             ok.Width = Ui.Px(78);
             ok.Height = Ui.Px(32);
             ok.Click += delegate
@@ -117,7 +159,7 @@ namespace Keytrace
             cancel.Text = "取消";
             cancel.Font = Ui.F12;
             cancel.FlatStyle = FlatStyle.System;
-            cancel.Location = new Point(Ui.Px(510), Ui.Px(192));
+            cancel.Location = new Point(Ui.Px(510), Ui.Px(208));
             cancel.Width = Ui.Px(66);
             cancel.Height = Ui.Px(32);
             cancel.DialogResult = DialogResult.Cancel;

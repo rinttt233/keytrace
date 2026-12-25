@@ -128,9 +128,15 @@ namespace Keytrace
         private readonly object gate = new object();
         private readonly Dictionary<int, Press> pressed = new Dictionary<int, Press>();
         private readonly Dictionary<Key, Stat> pending = new Dictionary<Key, Stat>();
+        private class HeldCombo
+        {
+            public KeyCombo Target;
+            public List<int> Lifted = new List<int>();
+        }
+
         private volatile List<MappingRule> keyMap = new List<MappingRule>();
         private readonly HashSet<int> physicalDown = new HashSet<int>();
-        private readonly Dictionary<int, KeyCombo> comboHeld = new Dictionary<int, KeyCombo>();
+        private readonly Dictionary<int, HeldCombo> comboHeld = new Dictionary<int, HeldCombo>();
         private readonly HashSet<int> swallowUps = new HashSet<int>();
         private bool captureActive;
         private readonly HashSet<int> captureDown = new HashSet<int>();
@@ -372,15 +378,20 @@ namespace Keytrace
                         if (CurrentModifierMaskLocked() != src.ModifierMask) continue;
                         if (!AllComboKeysHeldLocked(src)) continue;
                     }
-                    comboHeld[vk] = r.Target.Clone();
-                    LiftAndInjectLocked(r.Target, src.ModifierMask, vk);
+                    comboHeld[vk] = HoldTargetLocked(r.Target, src.ModifierMask, vk);
                     return true;
                 }
                 return false;
             }
             if (up)
             {
-                if (comboHeld.Remove(vk)) return true;
+                HeldCombo held;
+                if (comboHeld.TryGetValue(vk, out held))
+                {
+                    comboHeld.Remove(vk);
+                    ReleaseTargetLocked(held);
+                    return true;
+                }
                 return false;
             }
             return false;
@@ -413,33 +424,47 @@ namespace Keytrace
             return true;
         }
 
-        private void LiftAndInjectLocked(KeyCombo target, int sourceModMask, int triggerVk)
+        private HeldCombo HoldTargetLocked(KeyCombo target, int sourceModMask, int triggerVk)
         {
-            List<int> lifted = new List<int>();
+            HeldCombo hc = new HeldCombo();
+            hc.Target = target.Clone();
             if (sourceModMask != 0)
             {
                 foreach (int k in physicalDown)
                 {
                     int r = KeyCombo.ModifierRank(k);
-                    if (r >= 0 && r != -1 && (sourceModMask & (1 << r)) != 0)
+                    if (r >= 0 && (sourceModMask & (1 << r)) != 0)
                     {
                         if (k == triggerVk) continue;
                         SendKey(k, true);
-                        lifted.Add(k);
+                        hc.Lifted.Add(k);
                     }
                 }
             }
             for (int i = 0; i < target.Keys.Count; i++) SendKey(target.Keys[i], false);
-            for (int i = target.Keys.Count - 1; i >= 0; i--) SendKey(target.Keys[i], true);
-            for (int i = 0; i < lifted.Count; i++)
-                if (physicalDown.Contains(lifted[i])) SendKey(lifted[i], false);
+            return hc;
         }
 
-        /// <summary>切换当前生效的映射。</summary>
+        private void ReleaseTargetLocked(HeldCombo hc)
+        {
+            if (hc == null) return;
+            for (int i = hc.Target.Keys.Count - 1; i >= 0; i--) SendKey(hc.Target.Keys[i], true);
+            for (int i = 0; i < hc.Lifted.Count; i++)
+                if (physicalDown.Contains(hc.Lifted[i])) SendKey(hc.Lifted[i], false);
+        }
+
+        private void ReleaseAllHeldLocked()
+        {
+            foreach (KeyValuePair<int, HeldCombo> kv in comboHeld) ReleaseTargetLocked(kv.Value);
+            comboHeld.Clear();
+        }
+
+        /// <summary>切换当前生效的映射；释放已按住的映射目标，避免卡键。</summary>
         public void SetMapping(List<MappingRule> map)
         {
             lock (mapGate)
             {
+                ReleaseAllHeldLocked();
                 List<MappingRule> list = new List<MappingRule>();
                 if (map != null)
                 {
