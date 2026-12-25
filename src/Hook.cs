@@ -502,7 +502,7 @@ namespace Keytrace
                     if (n > 0) { targetRefs[k] = n; continue; }
                     targetRefs.Remove(k);
                 }
-                if (!physicalDown.Contains(k)) SendKey(k, true);
+                SendKey(k, true);
             }
             for (int i = 0; i < hc.Lifted.Count; i++)
                 if (physicalDown.Contains(hc.Lifted[i])) SendKey(hc.Lifted[i], false);
@@ -512,8 +512,7 @@ namespace Keytrace
         {
             foreach (KeyValuePair<int, HeldCombo> kv in comboHeld) ReleaseTargetLocked(kv.Value);
             comboHeld.Clear();
-            foreach (int k in targetRefs.Keys)
-                if (!physicalDown.Contains(k)) SendKey(k, true);
+            foreach (int k in targetRefs.Keys) SendKey(k, true);
             targetRefs.Clear();
         }
 
