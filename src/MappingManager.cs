@@ -134,6 +134,53 @@ namespace Keytrace
             get { return MainKey == 0 && Keys.Count > 0; }
         }
 
+        /// <summary>小键盘按键在不同 NumLock/Shift 状态下会给出不同 VK；按扫描码统一成 NumLock 开启时的导航键。</summary>
+        public static int NormalizeNumpadEvent(int vk, int scan, bool extended)
+        {
+            if (extended) return vk;
+            switch (scan)
+            {
+                case 0x47: return 0x24; // Numpad7 / Home
+                case 0x48: return 0x26; // Numpad8 / Up
+                case 0x49: return 0x21; // Numpad9 / PageUp
+                case 0x4B: return 0x25; // Numpad4 / Left
+                case 0x4C: return 0x0C; // Numpad5 / Clear
+                case 0x4D: return 0x27; // Numpad6 / Right
+                case 0x4F: return 0x23; // Numpad1 / End
+                case 0x50: return 0x28; // Numpad2 / Down
+                case 0x51: return 0x22; // Numpad3 / PageDown
+                case 0x52: return 0x2D; // Numpad0 / Insert
+                case 0x53: return 0x2E; // NumpadDecimal / Delete
+            }
+            return vk;
+        }
+
+        /// <summary>规则源键若是手动选的小键盘数字，也统一成导航键（目标键不做此转换）。</summary>
+        public static int NormalizeSourceKey(int vk)
+        {
+            switch (vk)
+            {
+                case 0x60: return 0x2D; // Numpad0 / Insert
+                case 0x61: return 0x23; // Numpad1 / End
+                case 0x62: return 0x28; // Numpad2 / Down
+                case 0x63: return 0x22; // Numpad3 / PageDown
+                case 0x64: return 0x25; // Numpad4 / Left
+                case 0x65: return 0x0C; // Numpad5 / Clear
+                case 0x66: return 0x27; // Numpad6 / Right
+                case 0x67: return 0x24; // Numpad7 / Home
+                case 0x68: return 0x26; // Numpad8 / Up
+                case 0x69: return 0x21; // Numpad9 / PageUp
+                case 0x6E: return 0x2E; // NumpadDecimal / Delete
+            }
+            return vk;
+        }
+
+        public void NormalizeSource()
+        {
+            for (int i = 0; i < Keys.Count; i++) Keys[i] = NormalizeSourceKey(Keys[i]);
+            Normalize();
+        }
+
         public static KeyCombo Parse(string s)
         {
             KeyCombo c = new KeyCombo();
@@ -276,6 +323,8 @@ namespace Keytrace
         {
             MappingSet s = Find(setId);
             if (s == null) return;
+            src.NormalizeSource();
+            dst.Normalize();
             if (!src.IsValid() || !dst.IsValid()) return;
             if (src.Signature == dst.Signature) return;
             for (int i = 0; i < s.Rules.Count; i++)
@@ -361,6 +410,8 @@ namespace Keytrace
         {
             src = src == null ? new KeyCombo() : src.Clone();
             dst = dst == null ? new KeyCombo() : dst.Clone();
+            src.NormalizeSource();
+            dst.Normalize();
             if (!src.IsValid() || !dst.IsValid()) throw new ArgumentException("只能选择键盘上存在的按键。");
             if (src.Signature == dst.Signature) throw new ArgumentException("映射键和被映射键不能相同。");
             MappingSet s = Find(setId);

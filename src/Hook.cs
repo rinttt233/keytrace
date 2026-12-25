@@ -237,7 +237,7 @@ namespace Keytrace
             if (nCode >= 0)
             {
                 KBDLLHOOKSTRUCT kb = (KBDLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(KBDLLHOOKSTRUCT));
-                int vk = (int)kb.vkCode;
+                int vk = KeyCombo.NormalizeNumpadEvent((int)kb.vkCode, (int)kb.scanCode, (kb.flags & 0x01) != 0);
                 int msg = (int)wParam;
                 bool down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
                 bool up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
@@ -361,25 +361,30 @@ namespace Keytrace
             {
                 if (comboHeld.ContainsKey(vk)) return true;
                 List<MappingRule> map = keyMap;
-                for (int i = 0; i < map.Count; i++)
+                // 先找修饰键完全匹配的规则，再允许规则未写出的多余修饰键（如按住 Shift 时的映射键）。
+                for (int pass = 0; pass < 2; pass++)
                 {
-                    MappingRule r = map[i];
-                    KeyCombo src = r.Source;
-                    int main = src.MainKey;
-                    if (main != 0)
+                    for (int i = 0; i < map.Count; i++)
                     {
-                        if (vk != main) continue;
-                        if (CurrentModifierMaskLocked() != src.ModifierMask) continue;
+                        MappingRule r = map[i];
+                        KeyCombo src = r.Source;
+                        int main = src.MainKey;
+                        int curMask = CurrentModifierMaskLocked();
+                        int needMask = src.ModifierMask;
+                        bool modMatch = pass == 0 ? curMask == needMask : (curMask & needMask) == needMask;
+                        if (!modMatch) continue;
+                        if (main != 0)
+                        {
+                            if (vk != main) continue;
+                        }
+                        else
+                        {
+                            if (!KeyCombo.IsModifier(vk)) continue;
+                        }
                         if (!AllComboKeysHeldLocked(src)) continue;
+                        comboHeld[vk] = HoldTargetLocked(r.Target, needMask, vk);
+                        return true;
                     }
-                    else
-                    {
-                        if (!KeyCombo.IsModifier(vk)) continue;
-                        if (CurrentModifierMaskLocked() != src.ModifierMask) continue;
-                        if (!AllComboKeysHeldLocked(src)) continue;
-                    }
-                    comboHeld[vk] = HoldTargetLocked(r.Target, src.ModifierMask, vk);
-                    return true;
                 }
                 return false;
             }
