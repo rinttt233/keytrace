@@ -141,6 +141,7 @@ namespace Keytrace
         private bool captureActive;
         private readonly HashSet<int> captureDown = new HashSet<int>();
         private Action<KeyCombo> captureCallback;
+        private volatile bool numpadArrows = true;
         private readonly object mapGate = new object();
         private readonly ManualResetEvent flushEvent = new ManualResetEvent(false);
         private readonly ManualResetEvent ready = new ManualResetEvent(false);
@@ -237,6 +238,7 @@ namespace Keytrace
             if (nCode >= 0)
             {
                 KBDLLHOOKSTRUCT kb = (KBDLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(KBDLLHOOKSTRUCT));
+                bool numpadPhysical = IsNumpadDirection((int)kb.scanCode, (kb.flags & 0x01) != 0);
                 int vk = KeyCombo.NormalizeNumpadEvent((int)kb.vkCode, (int)kb.scanCode, (kb.flags & 0x01) != 0);
                 int msg = (int)wParam;
                 bool down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
@@ -252,7 +254,7 @@ namespace Keytrace
                 {
                     lock (mapGate)
                     {
-                        handled = HandleInputLocked(vk, down, up, out suppressRecord, ref callback, ref captured);
+                        handled = HandleInputLocked(vk, down, up, numpadPhysical, out suppressRecord, ref callback, ref captured);
                     }
                     if (callback != null)
                     {
@@ -292,7 +294,30 @@ namespace Keytrace
             return CallNextHookEx(hook, nCode, wParam, lParam);
         }
 
-        private bool HandleInputLocked(int vk, bool down, bool up, out bool suppressRecord,
+        private static bool IsNumpadNavVk(int vk)
+        {
+            switch (vk)
+            {
+                case 0x24: case 0x26: case 0x21: case 0x25: case 0x0C:
+                case 0x27: case 0x23: case 0x28: case 0x22:
+                    return true;
+            }
+            return false;
+        }
+
+        private static bool IsNumpadDirection(int scan, bool extended)
+        {
+            if (extended) return false;
+            switch (scan)
+            {
+                case 0x47: case 0x48: case 0x49: case 0x4B: case 0x4C:
+                case 0x4D: case 0x4F: case 0x50: case 0x51:
+                    return true;
+            }
+            return false;
+        }
+
+        private bool HandleInputLocked(int vk, bool down, bool up, bool numpadPhysical, out bool suppressRecord,
             ref Action<KeyCombo> callback, ref KeyCombo captured)
         {
             suppressRecord = false;
@@ -386,6 +411,12 @@ namespace Keytrace
                         return true;
                     }
                 }
+                // 小键盘方向兼容：没有自定义规则的小键盘方向键，也按方向输出，避免 Shift 反转 NumLock 后变成数字键。
+                if (numpadArrows && numpadPhysical && IsNumpadNavVk(vk))
+                {
+                    comboHeld[vk] = HoldTargetLocked(new KeyCombo(new int[] { vk }), 0, vk);
+                    return true;
+                }
                 return false;
             }
             if (up)
@@ -465,11 +496,12 @@ namespace Keytrace
         }
 
         /// <summary>切换当前生效的映射；释放已按住的映射目标，避免卡键。</summary>
-        public void SetMapping(List<MappingRule> map)
+        public void SetMapping(List<MappingRule> map, bool numpadArrowsEnabled)
         {
             lock (mapGate)
             {
                 ReleaseAllHeldLocked();
+                numpadArrows = numpadArrowsEnabled;
                 List<MappingRule> list = new List<MappingRule>();
                 if (map != null)
                 {

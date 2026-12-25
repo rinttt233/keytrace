@@ -639,11 +639,14 @@ namespace Keytrace
             Ui.Card(g, hc, true);
             Ui.DrawText(g, "按键映射", Ui.F14B, Ui.Text,
                 new RectangleF(hc.X + pad, hc.Y + Ui.F(14), Ui.F(240), Ui.F(20)));
-            Ui.DrawText(g, "当前分组「" + groups.ActiveName + "」启用哪套映射互不影响；映射配置本身所有分组共用",
+            Ui.DrawText(g, "当前分组「" + groups.ActiveName + "」的启用选择互不影响；映射配置所有分组共用",
                 Ui.F11, Ui.Text2,
-                new RectangleF(hc.X + pad, hc.Y + Ui.F(34), hc.Width - pad * 2 - Ui.F(230), Ui.F(18)));
+                new RectangleF(hc.X + pad, hc.Y + Ui.F(34), hc.Width - pad * 2 - Ui.F(350), Ui.F(18)));
             DrawButton(g, new RectangleF(hc.Right - pad - Ui.F(96), hc.Y + Ui.F(16), Ui.F(96), Ui.F(32)),
                 "新建映射", false, "mapnew");
+            if (activeSet != null)
+                DrawButton(g, new RectangleF(hc.Right - pad - Ui.F(96) - Ui.F(78) - Ui.F(160), hc.Y + Ui.F(16), Ui.F(150), Ui.F(32)),
+                    "小键盘方向：" + (activeSet.NumpadArrows ? "开" : "关"), activeSet.NumpadArrows, "mapnum");
             if (activeId > 0)
                 DrawButton(g, new RectangleF(hc.Right - pad - Ui.F(96) - Ui.F(78), hc.Y + Ui.F(16), Ui.F(70), Ui.F(32)),
                     "停用", true, "mapoff");
@@ -841,7 +844,7 @@ namespace Keytrace
                 Ui.F11, Ui.Text2,
                 new RectangleF(c3.X + pad, c3.Y + Ui.F(44), c3.Width - pad * 2, Ui.F(40)),
                 StringAlignment.Near, StringAlignment.Near, true);
-            Ui.DrawText(g, "版本 1.6.1 · 原生 WinForms · 已运行 " + UptimeText(), Ui.F10, Ui.Text3,
+            Ui.DrawText(g, "版本 1.6.2 · 原生 WinForms · 已运行 " + UptimeText(), Ui.F10, Ui.Text3,
                 new RectangleF(c3.X + pad, c3.Y + Ui.F(96), c3.Width - pad * 2, Ui.F(18)));
             DrawButton(g, new RectangleF(c3.X + pad, c3.Y + Ui.F(122), Ui.F(118), Ui.F(34)),
                 "退出记录器", false, "quit");

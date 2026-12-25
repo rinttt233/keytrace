@@ -281,7 +281,21 @@ namespace Keytrace
 
         private void ApplyMapping()
         {
-            recorder.SetMapping(mappings.RulesForGroup(groups.ActiveId));
+            int setId = mappings.ActiveSetId(groups.ActiveId);
+            MappingSet set = setId > 0 ? mappings.Find(setId) : null;
+            recorder.SetMapping(mappings.RulesForGroup(groups.ActiveId),
+                set != null && set.NumpadArrows);
+        }
+
+        private void ToggleNumpadArrows()
+        {
+            int setId = mappings.ActiveSetId(groups.ActiveId);
+            if (setId <= 0) return;
+            MappingSet set = mappings.Find(setId);
+            if (set == null) return;
+            mappings.SetNumpadArrows(setId, !set.NumpadArrows);
+            ApplyMapping();
+            Refresh();
         }
 
         private void NewMappingSet()
@@ -753,6 +767,7 @@ namespace Keytrace
             else if (a.StartsWith("maprename:")) RenameMappingSet(int.Parse(a.Substring(10)));
             else if (a.StartsWith("mapdel:")) DeleteMappingSet(int.Parse(a.Substring(7)));
             else if (a.StartsWith("maprm:")) RemoveMappingRule(a.Substring(6));
+            else if (a == "mapnum") ToggleNumpadArrows();
         }
 
         private void OnMouseWheel(object sender, MouseEventArgs e)

@@ -225,6 +225,7 @@ namespace Keytrace
         public string Name;
         public long Created;
         public List<MappingRule> Rules = new List<MappingRule>();
+        public bool NumpadArrows = true;
     }
 
     /// <summary>映射配置所有分组共用；每个分组只单独保存“启用哪一套”。</summary>
@@ -303,6 +304,13 @@ namespace Keytrace
                             if (!int.TryParse(p[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out setId)) continue;
                             AddLoadedRule(setId, KeyCombo.Parse(p[2]), KeyCombo.Parse(p[3]));
                         }
+                        else if (p[0] == "option" && p.Length >= 4)
+                        {
+                            int setId;
+                            if (!int.TryParse(p[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out setId)) continue;
+                            MappingSet s = Find(setId);
+                            if (s != null && p[2] == "numpadArrows") s.NumpadArrows = p[3] != "0";
+                        }
                     }
                 }
                 catch { }
@@ -345,6 +353,8 @@ namespace Keytrace
                 sb.Append("set\t").Append(s.Id.ToString(CultureInfo.InvariantCulture)).Append('\t')
                   .Append(s.Name.Replace('\t', ' ')).Append('\t')
                   .Append(s.Created.ToString(CultureInfo.InvariantCulture)).Append('\n');
+                sb.Append("option\t").Append(s.Id.ToString(CultureInfo.InvariantCulture))
+                  .Append("\tnumpadArrows\t").Append(s.NumpadArrows ? "1" : "0").Append('\n');
                 for (int j = 0; j < s.Rules.Count; j++)
                 {
                     MappingRule r = s.Rules[j];
@@ -404,6 +414,14 @@ namespace Keytrace
             sets.Remove(s);
             Save();
             return true;
+        }
+
+        public void SetNumpadArrows(int id, bool enabled)
+        {
+            MappingSet s = Find(id);
+            if (s == null) return;
+            s.NumpadArrows = enabled;
+            Save();
         }
 
         public void AddOrUpdateRule(int setId, KeyCombo src, KeyCombo dst)
